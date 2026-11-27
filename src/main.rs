@@ -4,6 +4,7 @@ mod condense;
 mod config;
 mod digest;
 mod dream;
+mod init;
 mod link;
 mod llm;
 mod local;
@@ -22,8 +23,8 @@ use std::path::PathBuf;
 
 /// Distill agent transcripts (Claude Code, Codex) into versioned Markdown memory.
 ///
-/// Mark a folder with `dreamer mark <dream>`, then run `dreamer dream`. Only sessions started in
-/// a marked folder (or below one) are read.
+/// Start with `dreamer init`, or mark a folder yourself with `dreamer mark <dream>`; then run
+/// `dreamer dream`. Only sessions started in a marked folder (or below one) are read.
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
@@ -36,6 +37,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Set dreamer up step by step: finds your accounts and the folders your agents worked in,
+    /// suggests dreams to match, writes the .dreamer.toml files and links the agents.
+    Init {
+        /// Take every suggestion without asking.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Write a .dreamer.toml: sessions started in this folder or below go into the named dream.
     /// Without arguments, show which .dreamer.toml applies here.
     Mark {
@@ -134,9 +142,13 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<()> {
-    let cfg = Config::load(&cli.config.unwrap_or_else(config::default_path))?;
+    let config_path = cli.config.unwrap_or_else(config::default_path);
+    let cfg = Config::load(&config_path)?;
     let dreams_dir = cfg.dreams_dir();
     match cli.cmd {
+        Cmd::Init { yes } => {
+            init::run(&cfg, &config_path, yes, &mut std::io::stdin().lock(), &mut std::io::stdout().lock())
+        }
         Cmd::Mark { dreams, dir, project, skip } => mark(dreams, dir, project, skip),
         Cmd::Scan { dream, all, limit, json } => scan(&cfg, dream, all, limit, json),
         Cmd::Sources => sources(&cfg),
@@ -146,7 +158,7 @@ fn run(cli: Cli) -> Result<()> {
             let listed = sessions::list(&cfg)?;
             let names = if dreams.is_empty() { dream::names(&cfg, &listed, &digest::all(&cfg)) } else { dreams };
             if names.is_empty() {
-                bail!("no folder is marked yet; run `dreamer mark <dream>` in a repository (see `dreamer scan --all`)");
+                bail!("no folder is marked yet; run `dreamer init`, or `dreamer mark <dream>` in a repository");
             }
             let mut failed = 0;
             for n in &names {
@@ -220,9 +232,7 @@ fn mark(dreams: Vec<String>, dir: Option<PathBuf>, project: Option<String>, skip
         _ => Some(local::Dreams::Many(dreams)),
     };
     let l = local::Local { dream, project, skip, file: String::new() };
-    let path = dir.join(local::FILE_NAME);
-    std::fs::write(&path, format!("# dreamer: where agent sessions started here go.\n{}", toml::to_string(&l)?))?;
-    println!("wrote {}", path.display());
+    println!("wrote {}", local::write_file(&dir, &l)?.display());
     Ok(())
 }
 
@@ -304,11 +314,12 @@ fn publish(cfg: &Config, name: &str, force: bool) -> Result<()> {
 
 fn sources(cfg: &Config) -> Result<()> {
     let metas = sessions::list(cfg)?;
-    println!("{:<14} {:<6} {:>8} {:>6}  {:<36} DIR", "NAME", "KIND", "SESSIONS", "READ", "LOGIN");
+    let width = cfg.accounts.iter().map(|s| s.name.len()).max().unwrap_or(4).max(4);
+    println!("{:<width$}  {:<6} {:>8} {:>6}  {:<36} DIR", "NAME", "KIND", "SESSIONS", "READ", "LOGIN");
     for s in &cfg.accounts {
         let mine: Vec<&sessions::Meta> = metas.iter().filter(|m| m.source_name() == s.name).collect();
         println!(
-            "{:<14} {:<6} {:>8} {:>6}  {:<36} {}",
+            "{:<width$}  {:<6} {:>8} {:>6}  {:<36} {}",
             s.name,
             s.kind,
             mine.len(),

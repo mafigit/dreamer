@@ -21,9 +21,22 @@ Needs Rust 1.85 or newer with a C linker, `git`, and an LLM CLI that reads a pro
 git clone https://github.com/mafigit/dreamer && cd dreamer
 cargo install --path .
 
+dreamer init                                   # guided setup, see below
+dreamer dream                                  # digest new sessions, write ~/dreams/<dream>/
+```
+
+`dreamer init` asks a few questions and suggests the answers. It lists the agent accounts it
+found, shows the folders your agents worked in, and proposes a dream for each. With several
+accounts (say `~/.claude` and `~/.claude-private`) it tells them apart by their login, proposes
+one dream for each, assigns folders by the account that was used there, and offers to keep them
+apart.
+Nothing is written before you confirm the plan. `dreamer init --yes` takes every suggestion.
+
+Or do the same by hand:
+
+```sh
 cd ~/src/client-app && dreamer mark work       # sessions from here go into the dream "work"
 cd ~/src/dotfiles   && dreamer mark private
-dreamer dream                                  # digest new sessions, write ~/dreams/<dream>/
 dreamer link work                              # tell Claude Code and Codex to read it
 ```
 
@@ -65,6 +78,7 @@ like `[claude:a1b2c3d4 2026-01-15]`, so an agent can judge how fresh it is.
 ## Commands
 
 ```sh
+dreamer init                      # guided setup (--yes takes every suggestion)
 dreamer mark work                 # mark the current folder (--dir, --project, --skip)
 dreamer scan                      # sessions that will be read, with dream and project
 dreamer scan --all                # also the ones no .dreamer.toml covers

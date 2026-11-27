@@ -22,6 +22,9 @@ dream.rs                   -> which sessions a dream takes; group learnings of n
                               sessions.md, manifest.json
 store.rs                   -> git add/commit/tag in dreams_dir; history, diff, rollback;
                               publish (replay a dream onto its own remote)
+init.rs                    -> the guided setup: groups accounts into sets, turns uncovered session
+                              folders into candidates, asks, then writes .dreamer.toml files,
+                              exclude_sources and link blocks
 link.rs                    -> marked block in the accounts' global CLAUDE.md / AGENTS.md
 llm.rs                     -> runs the llm command with the prompt on stdin, timeout, JSON extraction
 ```

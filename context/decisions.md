@@ -23,6 +23,19 @@ repository, which replaced configurable aliases. A session started above the rep
 as the subfolder its tools touched most, which replaced configurable workspace roots. Tunables
 without a real use case (concurrency, timeouts, categories) are constants in `config.rs`.
 
+## `dreamer init` suggests, the folder files still decide
+
+Setup by hand means knowing which folders matter and which account was used where; the machine
+already knows both. `init` reads the same session list as everything else and proposes: one dream
+per set of accounts (the login decides which accounts are one set; accounts without a login go by
+the suffix of their name. The plain `~/.claude` is named after its login's domain when there are
+other sets, never "work" or "personal": which account is for work is not something a folder name
+or an email can tell, and a first version that guessed got it backwards), one `.dreamer.toml` per folder or shared parent, the dream of the account used there
+most, and `exclude_sources` to keep the sets apart. It adds no routing of its own: its whole
+output is the files a user could have written. Folders are only grouped under a parent when all
+of them would get the same dream; the home folder and `/tmp` are never suggested. When the input
+ends before the questions do, it stops; only `--yes` accepts suggestions unasked.
+
 ## Rust, no async
 
 A single static binary that is easy to install next to any agent. The work is a handful of

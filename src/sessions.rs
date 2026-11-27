@@ -215,10 +215,20 @@ pub fn known_projects(metas: &[Meta]) -> Vec<String> {
     names
 }
 
+/// Who an account is signed in as.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Login {
+    pub email: String,
+    pub org: Option<String>,
+    /// Stable id of the login: the account's uuid, or the email when there is none.
+    pub id: String,
+}
+
 /// The login behind an account, when its config dir says so: Claude Code keeps it in `.claude.json`
 /// (`~/.claude.json` for the default `~/.claude`, `<dir>/.claude.json` for a CLAUDE_CONFIG_DIR).
-/// Codex keeps only tokens, which dreamer does not read.
-pub fn account_label(src: &crate::config::Source) -> Option<String> {
+/// Accounts that use an API key or another provider have none. Codex keeps only tokens, which
+/// dreamer does not read.
+pub fn account_login(src: &crate::config::Source) -> Option<Login> {
     if src.kind != claude::PROVIDER {
         return None;
     }
@@ -227,9 +237,15 @@ pub fn account_label(src: &crate::config::Source) -> Option<String> {
     let file = if dir == default { Path::new(&home()).join(".claude.json") } else { dir.join(".claude.json") };
     let v: serde_json::Value = read_json(&file)?;
     let a = v.get("oauthAccount")?;
-    let email = a.get("emailAddress").and_then(|x| x.as_str()).unwrap_or("?");
-    match a.get("organizationName").and_then(|x| x.as_str()) {
-        Some(org) if !org.is_empty() => Some(format!("{email} ({org})")),
-        _ => Some(email.to_string()),
-    }
+    let text = |k: &str| a.get(k).and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(String::from);
+    let email = text("emailAddress")?.to_lowercase();
+    Some(Login { id: text("accountUuid").unwrap_or_else(|| email.clone()), org: text("organizationName"), email })
+}
+
+pub fn account_label(src: &crate::config::Source) -> Option<String> {
+    let l = account_login(src)?;
+    Some(match l.org {
+        Some(org) => format!("{} ({org})", l.email),
+        None => l.email,
+    })
 }

@@ -5,6 +5,30 @@
  (Claude Code, Codex) -> a .dreamer.toml are read -> session: a digest  -> and topic           -> publish, link
 ```
 
+## 0. Guided setup
+
+`dreamer init` does steps 1 to 4 and 8 below for you and only writes after you confirm:
+
+- **Accounts.** It lists what it found, with the login of each Claude Code account. The login
+  decides what belongs together: folders signed in to the same account are one set, folders
+  with different logins are different sets, whatever they are called. Accounts without a login
+  (Codex, API keys) go by name: `codex-work` joins `claude-work`, plain `codex` joins plain
+  `claude`. Each set gets one dream, named after the folder (`~/.claude-private` gives
+  `private`). The plain `~/.claude` has no such name, so with several sets its dream is named
+  after the login's domain (`sam@acme-corp.com` gives `acme-corp`, a mail provider gives
+  `personal`). dreamer does not guess which account is for work: change any name when asked.
+- **Folders.** It takes the folders of all sessions that no `.dreamer.toml` covers yet,
+  suggests the parent when several folders share one (one file in `~/src` instead of ten), and
+  proposes the dream of the account that was used there most. Answer with Enter, another dream
+  name, `n` to leave the folder unread, or `each` to decide per folder. Your home folder and
+  `/tmp` are offered but never suggested, because a file there covers too much.
+- **Keeping sets apart.** With several sets it offers to write `exclude_sources`, so `work` never
+  takes sessions of your personal accounts and the other way round.
+- **Agents.** It offers to add the `dreamer link` block to the instructions of the accounts that
+  belong to each dream.
+
+Run it again any time: folders that are already marked are left alone.
+
 ## 1. Which sessions are read
 
 A session is read when a `.dreamer.toml` is in its folder or in any folder above it. The nearest

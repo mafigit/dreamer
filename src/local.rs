@@ -63,6 +63,15 @@ pub fn parse(text: &str, file: &Path) -> Result<Local> {
     Ok(l)
 }
 
+/// Write `dir/.dreamer.toml`. An existing file is replaced.
+pub fn write_file(dir: &Path, l: &Local) -> Result<PathBuf> {
+    let path = dir.join(FILE_NAME);
+    let body = toml::to_string(l).context("writing .dreamer.toml")?;
+    std::fs::write(&path, format!("# dreamer: where agent sessions started here go.\n{body}"))
+        .with_context(|| format!("writing {}", path.display()))?;
+    Ok(path)
+}
+
 /// Looks up `.dreamer.toml` files, reading each folder at most once per run.
 #[derive(Default)]
 pub struct Finder {

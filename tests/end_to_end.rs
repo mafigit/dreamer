@@ -53,7 +53,13 @@ fn setup() -> Env {
 }
 
 fn dreamer(env: &Env, args: &[&str]) -> (bool, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_dreamer"))
+    dreamer_in(env, args, "")
+}
+
+/// Run dreamer with `input` on stdin (the answers to `dreamer init`).
+fn dreamer_in(env: &Env, args: &[&str], input: &str) -> (bool, String, String) {
+    use std::io::Write;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dreamer"))
         .env("HOME", env.root.join("home"))
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("CODEX_HOME")
@@ -61,8 +67,13 @@ fn dreamer(env: &Env, args: &[&str]) -> (bool, String, String) {
         .arg("--config")
         .arg(&env.config)
         .args(args)
-        .output()
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .unwrap();
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
     (out.status.success(), String::from_utf8_lossy(&out.stdout).into(), String::from_utf8_lossy(&out.stderr).into())
 }
 
@@ -74,7 +85,12 @@ const CLAUDE_SESSION: &str = ".claude/projects/-src/aaaa1111-0000-0000-0000-0000
 
 /// A two-message Claude Code session started in `cwd`.
 fn transcript(env: &Env, id: &str, cwd: &Path, text: &str) {
-    let dir = env.root.join("home/.claude/projects/-repos");
+    transcript_of(env, ".claude", id, cwd, text)
+}
+
+/// The same for the Claude Code account in `home/<account>`.
+fn transcript_of(env: &Env, account: &str, id: &str, cwd: &Path, text: &str) {
+    let dir = env.root.join("home").join(account).join("projects/-repos");
     fs::create_dir_all(&dir).unwrap();
     let line = |role: &str, ts: &str, body: &str| {
         format!(
@@ -325,4 +341,111 @@ fn dreams_ship_claude_md_and_link_points_agents_at_them() {
     assert!(again.starts_with("unchanged"), "{again}");
     assert!(dreamer(&env, &["link", "work", "--file", mine.to_str().unwrap(), "--remove"]).0);
     assert_eq!(read(mine), "# Mine\n\nKeep this.\n");
+}
+
+/// A machine nobody set up yet: no .dreamer.toml anywhere, a personal Claude Code and Codex
+/// account, and a second Claude Code account (`.claude-work`) used in `jobs/`.
+fn unmarked_with_two_accounts() -> Env {
+    let env = setup();
+    fs::remove_file(env.root.join("src/.dreamer.toml")).unwrap();
+    fs::remove_file(env.root.join("home/.dreamer.toml")).unwrap();
+    for d in ["src/tool", "jobs/client-a", "jobs/client-b"] {
+        fs::create_dir_all(env.root.join(d)).unwrap();
+    }
+    transcript(&env, "dddd0001-0000-0000-0000-000000000001", &env.root.join("src/tool"), "tidy the tool");
+    let a = env.root.join("jobs/client-a");
+    let b = env.root.join("jobs/client-b");
+    transcript_of(&env, ".claude-work", "eeee0001-0000-0000-0000-000000000001", &a, "client a deploy");
+    transcript_of(&env, ".claude-work", "eeee0002-0000-0000-0000-000000000002", &b, "client b invoice");
+    env
+}
+
+#[test]
+fn init_suggests_a_dream_per_account_set_and_sets_everything_up() {
+    let env = unmarked_with_two_accounts();
+    // The plain account is signed in at a company; its dream is named after that login.
+    let login = "{\"oauthAccount\":{\"emailAddress\":\"sam@acme-corp.com\",\"accountUuid\":\"u-1\"}}";
+    fs::write(env.root.join("home/.claude.json"), login).unwrap();
+    let (ok, out, err) = dreamer(&env, &["init", "--yes"]);
+    assert!(ok, "{err}");
+    assert!(out.contains("2 sets of accounts"), "{out}");
+    assert!(
+        out.contains("Dream for claude + codex [acme-corp]") && out.contains("Dream for claude-work [work]"),
+        "{out}"
+    );
+
+    // One file per parent folder, named after the account that worked there.
+    assert_eq!(read(env.root.join("src/.dreamer.toml")).lines().last(), Some("dream = \"acme-corp\""));
+    assert_eq!(read(env.root.join("jobs/.dreamer.toml")).lines().last(), Some("dream = \"work\""));
+    // The home folder is offered but not marked unless asked.
+    assert!(out.contains("started in your home folder itself"), "{out}");
+    assert!(!env.root.join("home/.dreamer.toml").exists());
+
+    // The accounts are kept apart, and the existing config keeps its lines.
+    let cfg = read(env.config.clone());
+    assert!(cfg.starts_with("llm = "), "{cfg}");
+    assert!(cfg.contains("[dreams.acme-corp]\nexclude_sources = [\"claude-work\"]"), "{cfg}");
+    assert!(cfg.contains("[dreams.work]\nexclude_sources = [\"claude\", \"codex\"]"), "{cfg}");
+
+    // Each account's agents are pointed at their own dream.
+    assert!(read(env.root.join("home/.claude/CLAUDE.md")).contains("dreamer:acme-corp begin"));
+    assert!(read(env.root.join("home/.codex/AGENTS.md")).contains("dreamer:acme-corp begin"));
+    let work_md = read(env.root.join("home/.claude-work/CLAUDE.md"));
+    assert!(work_md.contains("dreamer:work begin") && !work_md.contains("dreamer:acme-corp"), "{work_md}");
+
+    assert!(out.contains("Done. 4 session(s) will be read."), "{out}");
+    let (ok, _, err) = dreamer(&env, &["dream"]);
+    assert!(ok, "{err}");
+    assert!(read(env.root.join("home/dreams/work/sessions.md")).contains("eeee0001"));
+    assert!(!read(env.root.join("home/dreams/acme-corp/sessions.md")).contains("eeee"));
+
+    // A second run has nothing left to suggest for those folders.
+    let (ok, out, _) = dreamer(&env, &["init", "--yes"]);
+    assert!(ok);
+    assert!(out.contains("already marked") && !out.contains("in 2 folders"), "{out}");
+}
+
+#[test]
+fn init_answers_decide_per_folder() {
+    let env = unmarked_with_two_accounts();
+    // Dream names: accept both. jobs: each -> client-a: accept, client-b: no. src: no. home: no
+    // (default). Keep apart: no. Write: yes. Link work: no.
+    let answers = "\n\neach\n\nn\nn\n\nn\ny\nn\n";
+    let (ok, out, err) = dreamer_in(&env, &["init"], answers);
+    assert!(ok, "{err}");
+    assert!(read(env.root.join("jobs/client-a/.dreamer.toml")).contains("dream = \"work\""), "{out}");
+    for unmarked in ["jobs/client-b", "jobs", "src", "home"] {
+        assert!(!env.root.join(unmarked).join(".dreamer.toml").exists(), "{unmarked}\n{out}");
+    }
+    assert!(!read(env.config.clone()).contains("[dreams."), "{out}");
+    assert!(!env.root.join("home/.claude-work/CLAUDE.md").exists(), "{out}");
+    assert!(out.contains("Done. 1 session(s) will be read."), "{out}");
+}
+
+#[test]
+fn init_with_one_account_set_asks_for_one_dream() {
+    let env = setup();
+    fs::remove_file(env.root.join("src/.dreamer.toml")).unwrap();
+    fs::remove_file(env.root.join("home/.dreamer.toml")).unwrap();
+    // Dream name: notes. src/acme-app: accept. Home: mark it too. Write: yes. Link: no.
+    let (ok, out, err) = dreamer_in(&env, &["init"], "notes\n\nnotes\ny\nn\n");
+    assert!(ok, "{err}");
+    assert!(out.contains("One set of accounts"), "{out}");
+    assert!(read(env.root.join("src/acme-app/.dreamer.toml")).contains("dream = \"notes\""), "{out}");
+    assert!(read(env.root.join("home/.dreamer.toml")).contains("dream = \"notes\""), "{out}");
+    assert!(!read(env.config.clone()).contains("[dreams."));
+    assert!(!env.root.join("home/.claude/CLAUDE.md").exists());
+    assert!(out.contains("Done. 2 session(s) will be read."), "{out}");
+
+    // Declining at the end writes nothing.
+    let env = setup();
+    fs::remove_file(env.root.join("src/.dreamer.toml")).unwrap();
+    let (ok, out, _) = dreamer_in(&env, &["init"], "\n\nn\n");
+    assert!(ok && out.contains("Nothing written."), "{out}");
+    assert!(!env.root.join("src/acme-app/.dreamer.toml").exists());
+
+    // So does input that ends early: no silent "yes" to the rest.
+    let (ok, _, err) = dreamer_in(&env, &["init"], "\n\n");
+    assert!(!ok && err.contains("input ended"), "{err}");
+    assert!(!env.root.join("src/acme-app/.dreamer.toml").exists());
 }
