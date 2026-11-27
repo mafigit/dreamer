@@ -113,6 +113,15 @@ import, always in context) and `<codex home>/AGENTS.md` (a "read this first" not
 imports), per account so each subscription gets only the dreams meant for it. The block is
 replaced in place on re-runs and removable.
 
+## Install paths: release binaries, mise, a Homebrew formula in this repository
+
+A tag builds static binaries in CI (musl on Linux, so one file runs on any distribution) and
+attaches them to the GitHub Release with the binary at the archive root, which is what mise's
+`github:` backend and similar installers expect. Homebrew uses `Formula/dreamer.rb` in this
+repository (`brew tap mafigit/dreamer <url>`), which builds the tagged source: no second
+repository to keep in sync and no bottles to host. The release is created by the workflow with
+the repository's own token and the `gh` CLI, so no third-party release action has write access.
+
 ## Public release
 
 Apache-2.0, SECURITY.md through GitHub private vulnerability reporting, CI on Linux and macOS

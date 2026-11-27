@@ -10,17 +10,29 @@ You decide per folder what goes where: a `.dreamer.toml` in a folder says which 
 "dream") the sessions started there belong to. Sessions from folders without one are never read
 and never sent to the LLM. There is nothing else to configure.
 
-Status: early (0.1). The file formats may still change.
+Status: early (0.x). The file formats may still change.
+
+## Install
+
+With [mise](https://mise.jdx.dev) (downloads the binary for your platform):
+
+```sh
+mise use -g github:mafigit/dreamer
+```
+
+Or download an archive from the [releases](https://github.com/mafigit/dreamer/releases) (Linux
+and macOS, x86_64 and arm64), or build from source with Rust 1.85 or newer:
+
+```sh
+cargo install --git https://github.com/mafigit/dreamer --tag v0.2.0
+```
+
+dreamer needs `git` and an LLM CLI that reads a prompt on stdin; the default is
+[Claude Code](https://docs.claude.com/en/docs/claude-code)'s `claude -p`.
 
 ## Quick start
 
-Needs Rust 1.85 or newer with a C linker, `git`, and an LLM CLI that reads a prompt on stdin
-(the default is [Claude Code](https://docs.claude.com/en/docs/claude-code)'s `claude -p`).
-
 ```sh
-git clone https://github.com/mafigit/dreamer && cd dreamer
-cargo install --path .
-
 dreamer init                                   # guided setup, see below
 dreamer dream                                  # digest new sessions, write ~/dreams/<dream>/
 ```
