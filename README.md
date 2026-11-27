@@ -37,7 +37,7 @@ Or download an archive from the [releases](https://github.com/mafigit/dreamer/re
 and macOS, x86_64 and arm64), or build from source with Rust 1.85 or newer:
 
 ```sh
-cargo install --git https://github.com/mafigit/dreamer --tag v0.2.0
+cargo install --git https://github.com/mafigit/dreamer --tag v0.3.0
 ```
 
 dreamer needs `git` and an LLM CLI that reads a prompt on stdin; the default is
