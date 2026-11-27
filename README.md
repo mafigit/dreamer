@@ -10,9 +10,21 @@ You decide per folder what goes where: a `.dreamer.toml` in a folder says which 
 "dream") the sessions started there belong to. Sessions from folders without one are never read
 and never sent to the LLM. There is nothing else to configure.
 
+**Why "dreamer"?** While you dream, you work through what you experienced during the day: most
+of it fades, and what matters is kept. dreamer does that for your agents. Their sessions are the
+day; a run of `dreamer dream` is the night that goes through them, keeps what is worth knowing,
+and files it where it will be found again.
+
 Status: early (0.x). The file formats may still change.
 
 ## Install
+
+With [Homebrew](https://brew.sh) on macOS or Linux (builds from source, a few seconds):
+
+```sh
+brew tap mafigit/dreamer https://github.com/mafigit/dreamer
+brew install dreamer
+```
 
 With [mise](https://mise.jdx.dev) (downloads the binary for your platform):
 
