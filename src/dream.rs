@@ -4,6 +4,7 @@
 
 use crate::config::{CATEGORIES, Config, LLM_CONCURRENCY, LLM_TIMEOUT_SECONDS};
 use crate::digest::{self, Digest, PROMPT_VERSION, Record};
+use crate::memory::{self, Activity, Bullet};
 use crate::sessions::{self, Meta, read_json, write_json};
 use crate::{llm, pool, redact, render, store};
 use anyhow::{Result, bail};
@@ -46,11 +47,14 @@ pub struct Entry {
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
+#[serde(default)]
 pub struct TopicEntry {
     pub kind: String,
     pub updated: String,
     pub sessions: usize,
     pub summary: String,
+    /// Entries that moved to `<topic>.archive.md`.
+    pub archived: usize,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -156,23 +160,26 @@ pub fn chunks(items: &[Item]) -> Vec<String> {
     out
 }
 
+/// Merge new learnings into a topic's knowledge. Returns the new knowledge and the entries that
+/// no longer fit and go to the archive.
 fn consolidate(
     cfg: &Config,
     topic: &str,
     current: String,
     items: &[Item],
     redactor: &redact::Redactor,
-) -> Result<String> {
+) -> Result<(String, Vec<Bullet>)> {
     let kind = topic_kind(topic);
+    let limit = if kind == "user" { memory::USER_BULLETS } else { memory::TOPIC_BULLETS };
     let cmd = &cfg.llm;
     let cwd = cfg.state_dir().join("llm");
     let timeout = Duration::from_secs(LLM_TIMEOUT_SECONDS);
     let mut body = current;
+    let mut moved = Vec::new();
     for chunk in chunks(items) {
         let prompt = PROMPT
             .replace("{{topic}}", topic)
             .replace("{{kind}}", kind)
-            .replace("{{max_lines}}", if kind == "user" { "60" } else { "80" })
             .replace("{{current}}", if body.is_empty() { "(empty: this is a new topic)" } else { &body })
             .replace("{{learnings}}", chunk.trim_end());
         let mut answer = llm::clean_markdown(&llm::run(cmd, &prompt, &cwd, timeout)?);
@@ -183,8 +190,14 @@ fn consolidate(
             bail!("topic {topic}: the answer has no sections");
         }
         body = redactor.apply(&answer);
+        // Keep the file within its limit before the next chunk is merged into it.
+        let (kept, overflow) = memory::split(memory::parse(&body), limit);
+        if !overflow.is_empty() {
+            body = memory::render(&kept);
+            moved.extend(overflow);
+        }
     }
-    Ok(body)
+    Ok((body, moved))
 }
 
 fn read_body(path: &Path) -> String {
@@ -251,7 +264,7 @@ pub fn dream(cfg: &Config, name: &str, listed: &[Meta], opts: Opts) -> Result<()
     let results = pool::run(jobs, LLM_CONCURRENCY, |(topic, items)| {
         let current = if full { String::new() } else { read_body(&topics_dir.join(format!("{topic}.md"))) };
         eprintln!("  dreaming {topic} ({} learnings)", items.len());
-        consolidate(cfg, &topic, current, &items, &redactor).map(|b| (topic, b))
+        consolidate(cfg, &topic, current, &items, &redactor).map(|(body, moved)| (topic, body, moved))
     });
     let mut bodies = Vec::new();
     let mut errors = Vec::new();
@@ -301,19 +314,62 @@ pub fn dream(cfg: &Config, name: &str, listed: &[Meta], opts: Opts) -> Result<()
         );
     }
     let mut touched = Vec::new();
-    for (topic, body) in &bodies {
-        let users: Vec<&Entry> = manifest.sessions.values().filter(|e| e.topics.contains(topic)).collect();
+    let mut knowledge: BTreeMap<String, String> = BTreeMap::new();
+    for (topic, body, moved) in bodies {
+        let users: Vec<&Entry> = manifest.sessions.values().filter(|e| e.topics.contains(&topic)).collect();
         let updated = users.iter().map(|e| e.date.clone()).max().unwrap_or_default();
-        let kind = topic_kind(topic);
-        std::fs::write(
-            topics_dir.join(format!("{topic}.md")),
-            render::topic_file(topic, kind, &updated, users.len(), body),
-        )?;
+        // What no longer fits moves to the archive, word for word; what is back in the main
+        // file leaves it.
+        let archive_file = topics_dir.join(format!("{topic}.archive.md"));
+        let existing = memory::parse(&read_body(&archive_file));
+        let archive = memory::archive(&existing, &moved, &memory::parse(&body));
+        if archive.count() > 0 {
+            let text = memory::archive_body(&topic, &archive);
+            std::fs::write(&archive_file, render::topic_file(&topic, "archive", &updated, users.len(), &text, ""))?;
+        } else {
+            let _ = std::fs::remove_file(&archive_file);
+        }
         manifest.topics.insert(
             topic.clone(),
-            TopicEntry { kind: kind.into(), updated, sessions: users.len(), summary: render::summary_line(body) },
+            TopicEntry {
+                kind: topic_kind(&topic).into(),
+                updated,
+                sessions: users.len(),
+                summary: render::summary_line(&body),
+                archived: archive.count(),
+            },
         );
-        touched.push(topic.clone());
+        knowledge.insert(topic.clone(), body);
+        touched.push(topic);
+    }
+    // Every topic file is written again: its recent activity depends on the newest session of
+    // the whole dream, so it also fades for topics nothing happened in.
+    let today = manifest.sessions.values().filter(|e| !e.skip).map(|e| e.date.clone()).max().unwrap_or_default();
+    for (topic, entry) in &manifest.topics {
+        let file = topics_dir.join(format!("{topic}.md"));
+        let body = match knowledge.remove(topic) {
+            Some(b) => b,
+            None if file.is_file() => read_body(&file),
+            None => continue,
+        };
+        let activity = if topic == "user" {
+            String::new()
+        } else {
+            let sessions: Vec<Activity> = manifest
+                .sessions
+                .values()
+                .filter(|e| !e.skip && (e.topics.contains(topic) || slug(&e.project) == *topic))
+                .map(|e| Activity {
+                    date: e.date.clone(),
+                    title: e.title.clone(),
+                    summary: e.summary.clone(),
+                    short_ref: e.short_ref.clone(),
+                })
+                .collect();
+            memory::activity(&sessions, &today)
+        };
+        let tail = memory::tail(topic, entry.archived, &activity);
+        std::fs::write(&file, render::topic_file(topic, &entry.kind, &entry.updated, entry.sessions, &body, &tail))?;
     }
     let user_body = read_body(&topics_dir.join("user.md"));
     std::fs::write(out_dir.join("AGENTS.md"), render::agents_md(name, &manifest, Some(&user_body)))?;

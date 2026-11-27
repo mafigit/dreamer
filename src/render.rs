@@ -2,15 +2,19 @@
 
 use crate::dream::{Entry, Manifest};
 
-pub fn topic_file(slug: &str, kind: &str, updated: &str, sessions: usize, body: &str) -> String {
+/// A topic file: the merged knowledge, then the generated `tail` (archive pointer, recent activity).
+pub fn topic_file(slug: &str, kind: &str, updated: &str, sessions: usize, body: &str, tail: &str) -> String {
+    let tail = if tail.is_empty() { String::new() } else { format!("\n\n{tail}") };
     format!(
-        "---\ntopic: {slug}\nkind: {kind}\nupdated: {updated}\nsessions: {sessions}\ngenerated: dreamer\n---\n\n# {slug}\n\n{}\n",
+        "---\ntopic: {slug}\nkind: {kind}\nupdated: {updated}\nsessions: {sessions}\ngenerated: dreamer\n---\n\n# {slug}\n\n{}{tail}\n",
         body.trim()
     )
 }
 
-/// The body of a topic file: without front matter and the `# title` line.
+/// The merged knowledge of a topic file: without front matter, the `# title` line and the
+/// generated tail.
 pub fn body_of(file: &str) -> String {
+    let file = crate::memory::knowledge_of(file);
     let mut t = file;
     if let Some(rest) = t.strip_prefix("---\n") {
         t = rest.split_once("\n---\n").map(|x| x.1).unwrap_or(rest);
@@ -69,6 +73,9 @@ pub fn agents_md(dream: &str, m: &Manifest, user_body: Option<&str>) -> String {
            newer sources win over older ones.\n\
          - Bullets end with their sources, e.g. `[claude:a1b2c3d4 2026-01-15]` (provider, session,\n  \
            date). `sessions.md` maps them to a summary and the transcript file.\n\
+         - Topic files end with the recent activity on that topic. When a topic has more entries\n  \
+           than fit, the ones fewer sessions confirmed are in `topics/<topic>.archive.md`, word for\n  \
+           word: look there when a topic file does not answer a question.\n\
          - Do not edit these files; dreamer regenerates them. If something here is wrong or outdated,\n  \
            say so in the conversation: sessions covered by a `.dreamer.toml` (in their folder or a\n  \
            parent folder) feed the next dream, so the correction is learned from there.\n\n",
@@ -79,6 +86,9 @@ pub fn agents_md(dream: &str, m: &Manifest, user_body: Option<&str>) -> String {
     match user_body {
         Some(b) if !b.trim().is_empty() => out.push_str(&format!("{}\n\n", demote(b.trim()))),
         _ => out.push_str("Nothing recorded yet.\n\n"),
+    }
+    if let Some(n) = m.topics.get("user").map(|u| u.archived).filter(|n| *n > 0) {
+        out.push_str(&format!("{n} more, less confirmed: [topics/user.archive.md](topics/user.archive.md).\n\n"));
     }
     out.push_str("## Topics\n\n| Topic | Kind | What it covers | Updated | Sessions |\n|---|---|---|---|---|\n");
     let mut topics: Vec<(&String, &crate::dream::TopicEntry)> =
@@ -124,7 +134,15 @@ mod tests {
 
     #[test]
     fn body_roundtrip() {
-        let f = topic_file("x", "project", "2026-11-26", 2, "## Summary\nIt works. More.\n\n## Facts\n- a [c:1 2026]");
+        let f = topic_file(
+            "x",
+            "project",
+            "2026-11-26",
+            2,
+            "## Summary\nIt works. More.\n\n## Facts\n- a [c:1 2026]",
+            &crate::memory::tail("x", 2, "## Recent activity\n\n- 2026-11-26 t [c:1]"),
+        );
+        assert!(f.contains("## Archive") && f.trim_end().ends_with("- 2026-11-26 t [c:1]"), "{f}");
         assert_eq!(body_of(&f), "## Summary\nIt works. More.\n\n## Facts\n- a [c:1 2026]");
         assert_eq!(summary_line(&body_of(&f)), "It works.");
     }

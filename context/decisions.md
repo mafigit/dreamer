@@ -61,6 +61,26 @@ Each version of a dream is one commit plus a tag `<dream>/<time>`. Rollback rest
 folder from the tag and commits it, so history is never rewritten and a rollback can itself be
 undone. Tags sort by name, which is the time.
 
+## Knowledge is archived, not blurred; only activity fades
+
+The idea was "less detail the older it is, like a brain". It fits half of the content. What was
+done (episodes) may fade. What was learned may not: a preference or a port number is as true in
+a year, a vague fact is useless, and fading by age loses exactly the rare gotcha a memory is
+for. The real problem was the old 80-line cap, under which the LLM dropped entries without any
+rule.
+
+So: no cap in the prompt; the LLM removes only what is no longer true and adds sources to
+entries that are confirmed again. dreamer then moves what exceeds 40 entries (30 for `user`)
+word for word to `<topic>.archive.md`, ranked by confirmations (number of sources) and then by
+the date of the newest source. That is done in code, so it is exact, testable and costs no LLM
+call. The activity list is rendered from session summaries (30 days in detail, monthly to 180
+days, then a count) relative to the dream's newest session, so output never changes just because
+a day passed. Both live below a marker line in the topic file and are never fed back to the LLM
+as knowledge.
+
+Not done: confirmations are capped at the three sources a bullet keeps, which is enough to rank;
+the archive itself never shrinks except through entries that return to the main file.
+
 ## Digests are the durable store
 
 Claude Code deletes old transcripts. Digests in the state dir keep their session metadata, so

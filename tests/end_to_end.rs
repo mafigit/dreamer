@@ -127,6 +127,8 @@ fn dream_update_and_rollback() {
     assert!(topic.starts_with("---\ntopic: acme-app\nkind: project\nupdated: 2026-11-26\nsessions: 1\n"), "{topic}");
     assert!(topic.contains("- [fact] Frames snap to the grid. [claude:aaaa1111 2026-11-26]"), "{topic}");
     assert!(!topic.contains("```"));
+    // After the knowledge: what was done lately, written by dreamer itself.
+    assert!(topic.contains("## Recent activity\n\n- 2026-11-26 Drag fix: Fixed drag. [claude:aaaa1111]"), "{topic}");
     let private = read(dreams.join("private/AGENTS.md"));
     assert!(private.contains("[hardware](topics/hardware.md)"), "{private}");
     assert!(!private.contains("acme-app"), "{private}");
@@ -153,6 +155,10 @@ fn dream_update_and_rollback() {
     let topic = read(dreams.join("work/topics/acme-app.md"));
     assert!(topic.contains("Frames snap to the grid."), "{topic}");
     assert!(topic.contains("Docs live in docs/guide.md. [claude:aaaa1111 2026-11-27]"), "{topic}");
+    // The activity follows the session, and is never merged back in as if it were knowledge.
+    assert!(topic.contains("- 2026-11-27 Drag fix: Fixed drag, then docs. [claude:aaaa1111]"), "{topic}");
+    assert_eq!(topic.matches("Drag fix:").count(), 1, "{topic}");
+    assert_eq!(topic.matches("## Recent activity").count(), 1, "{topic}");
     let (_, hist, _) = dreamer(&env, &["history", "work"]);
     assert_eq!(hist.lines().count(), 2, "{hist}");
     let (ok, diff, _) = dreamer(&env, &["diff", "work", "--stat"]);
@@ -448,4 +454,61 @@ fn init_with_one_account_set_asks_for_one_dream() {
     let (ok, _, err) = dreamer_in(&env, &["init"], "\n\n");
     assert!(!ok && err.contains("input ended"), "{err}");
     assert!(!env.root.join("src/acme-app/.dreamer.toml").exists());
+}
+
+#[test]
+fn entries_that_do_not_fit_move_to_the_archive_word_for_word() {
+    let env = setup();
+    // One session leaves 45 facts about acme-app; with the one from the other session that is
+    // six more than a topic file keeps.
+    transcript(&env, "ffff0001-0000-0000-0000-000000000001", &env.root.join("src/acme-app"), "write down many facts");
+    let (ok, _, err) = dreamer(&env, &["dream", "work"]);
+    assert!(ok, "{err}");
+    let topics = env.root.join("home/dreams/work/topics");
+    let main = read(topics.join("acme-app.md"));
+    let archive = read(topics.join("acme-app.archive.md"));
+
+    // All entries have one source, so the oldest go, and of those the last ones in the file.
+    for kept in ["Fact number 1 holds.", "Fact number 39 holds.", "Frames snap to the grid."] {
+        assert!(main.contains(kept) && !archive.contains(kept), "{kept}");
+    }
+    for moved in ["Fact number 40 holds.", "Fact number 45 holds."] {
+        assert!(archive.contains(&format!("- [fact] {moved} [claude:ffff0001 2026-11-25]")), "{moved}\n{archive}");
+        assert!(!main.contains(moved), "{moved}");
+    }
+    assert!(archive.starts_with("---\ntopic: acme-app\nkind: archive\n"), "{archive}");
+    assert!(
+        main.contains("## Archive\n\n6 older entries") && main.contains("[acme-app.archive.md](acme-app.archive.md)"),
+        "{main}"
+    );
+    // Both sessions are in the recent activity, newest first.
+    let recent = main.split("## Recent activity").nth(1).unwrap_or_else(|| panic!("{main}"));
+    let lines: Vec<&str> = recent.lines().filter(|l| l.starts_with("- ")).collect();
+    assert_eq!(
+        lines,
+        [
+            "- 2026-11-26 Drag fix: Fixed drag. [claude:aaaa1111]",
+            "- 2026-11-25 Many facts: Wrote down many facts. [claude:ffff0001]"
+        ]
+    );
+
+    // The next run adds to the same files: nothing is archived twice and the tail is not knowledge.
+    let t = env.root.join("home").join(CLAUDE_SESSION);
+    let mut text = read(t.clone());
+    text.push_str(&format!(
+        "{{\"type\":\"user\",\"cwd\":\"{}\",\"timestamp\":\"2026-11-27T09:00:00.000Z\",\"message\":{{\"role\":\"user\",\"content\":\"one more thing: document it\"}}}}\n",
+        env.root.join("src").display()
+    ));
+    fs::write(&t, text).unwrap();
+    let (ok, _, err) = dreamer(&env, &["dream", "work"]);
+    assert!(ok, "{err}");
+    assert!(!err.contains("full rebuild"), "{err}");
+    let main = read(topics.join("acme-app.md"));
+    let archive = read(topics.join("acme-app.archive.md"));
+    assert!(main.contains("Docs live in docs/guide.md."), "{main}");
+    assert_eq!(archive.matches("Fact number 45 holds.").count(), 1, "{archive}");
+    // The file is back at its limit: one more entry came in, so one more went out.
+    let knowledge = main.split("<!-- dreamer:").next().unwrap();
+    assert_eq!(knowledge.lines().filter(|l| l.starts_with("- ")).count(), 40, "{main}");
+    assert!(main.contains("## Archive\n\n7 older entries"), "{main}");
 }

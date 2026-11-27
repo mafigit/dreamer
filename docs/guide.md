@@ -7,7 +7,7 @@
 
 ## 0. Guided setup
 
-`dreamer init` does steps 1 to 4 and 8 below for you and only writes after you confirm:
+`dreamer init` does steps 1 to 4 and 9 below for you and only writes after you confirm:
 
 - **Accounts.** It lists what it found, with the login of each Claude Code account. The login
   decides what belongs together: folders signed in to the same account are one set, folders
@@ -113,7 +113,31 @@ patterns = ['\bCUST-\d{6}\b'] # your own; the whole match is removed
 
 `echo "some text" | dreamer filters --test` prints the text as the LLM would get it.
 
-## 7. Dreams and versions
+## 7. What is kept, what is archived, what fades
+
+Two kinds of content are treated differently.
+
+**Knowledge** (preferences, decisions, facts, procedures, gotchas) does not get vaguer with age.
+A blurred fact helps nobody, and the gotcha you hit once a year is exactly the one worth keeping.
+The LLM is told to remove an entry only when a newer one shows it is no longer true, and to add a
+session to an existing entry when it says the same thing again. So the sources at the end of an
+entry show how often it was confirmed.
+
+A topic file keeps 40 entries (30 for `user`, which every agent loads). When there are more,
+dreamer itself, not the LLM, moves the surplus word for word into `topics/<topic>.archive.md`:
+first the entries with the fewest sources, among those the ones whose newest source is oldest.
+The topic file says how many are there. An entry that a later session confirms again is back
+in the topic file and leaves the archive.
+
+**Activity** (what was done) does fade. Each topic file ends with a list made from the session
+summaries: every session of the last 30 days, then one line per month up to half a year, then
+only a count. "Today" is the date of the dream's newest session, not the clock, so the list
+changes when there is news and not because time passed.
+
+Nothing is deleted by any of this: digests keep every learning, and every version of a dream is
+in Git.
+
+## 8. Dreams and versions
 
 `dreamer dream` then merges the learnings of new sessions into each topic's file (newer wins,
 duplicates merged, finished open threads dropped), writes `AGENTS.md`, `CLAUDE.md`, `sessions.md`
@@ -132,7 +156,7 @@ dreamer rollback work ~1    # restore the version before, as a new version
 
 A rollback also restores the dream's state, so the next run applies the sessions since then again.
 
-## 8. Getting the memory to agents
+## 9. Getting the memory to agents
 
 `dreamer link work` adds a marked block to each account's global instructions:
 `<claude dir>/CLAUDE.md` imports the dream's `AGENTS.md` (in context in every session), and

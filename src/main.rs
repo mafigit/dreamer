@@ -8,6 +8,7 @@ mod init;
 mod link;
 mod llm;
 mod local;
+mod memory;
 mod pool;
 mod project;
 mod redact;

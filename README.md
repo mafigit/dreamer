@@ -92,10 +92,18 @@ skip = true              # optional: never read sessions from here (e.g. under a
     CLAUDE.md                     @AGENTS.md, for Claude Code
     topics/user.md                how you want agents to work (also inlined in AGENTS.md)
     topics/<project>.md           one per project: Summary, Preferences, Decisions, Facts,
-    topics/<category>.md          Procedures, Gotchas, Open threads; every bullet cites its sessions
+    topics/<category>.md          Procedures, Gotchas, Open threads; every bullet cites its sessions;
+                                  at the end the recent activity
+    topics/<name>.archive.md      entries that no longer fit, word for word
     sessions.md                   every session: date, ref, project, summary, transcript path
     manifest.json                 state for the next run
 ```
+
+**What fades and what does not.** Knowledge stays sharp however old it is: a fact is either in
+the topic file in full or, when a topic has more than 40 entries, in its archive in full. What
+goes to the archive first are the entries that the fewest sessions confirmed, and of those the
+oldest. Only the record of what was done fades: sessions of the last month are listed one by
+one, earlier ones per month, and after half a year they are only counted.
 
 Projects are named after the Git repository a session ran in. Every bullet ends with its sources,
 like `[claude:a1b2c3d4 2026-01-15]`, so an agent can judge how fresh it is.

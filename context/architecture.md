@@ -16,6 +16,9 @@ redact.rs                  -> named built-in filters (FILTERS) plus the user's p
                               to what comes back
 digest.rs                  -> prompts/digest.md -> Digest {title, summary, category, skip,
                               learnings[{topic, kind, text}]}, stored per session
+memory.rs                  -> the forgetting policy, pure: parse a topic's sections and bullets,
+                              move the least confirmed entries to the archive, render the
+                              recent activity, the generated tail of a topic file
 dream.rs                   -> which sessions a dream takes; group learnings of new sessions by
                               topic, prompts/consolidate.md per topic (chunks of 30k chars folded
                               in order); render.rs writes AGENTS.md, CLAUDE.md, topics/*.md,
@@ -53,8 +56,8 @@ whose transcripts are gone.
 ## Incremental dreams
 
 `manifest.json` maps session key -> digest hash and project. A dream takes the sessions whose
-hash is new or changed and merges their learnings into the topic files they touch; other topics
-stay as they are. It is rebuilt from all digests instead when a session in the manifest is no
+hash is new or changed and merges their learnings into the topic files they touch. For other
+topics only the generated tail (recent activity) is written again. It is rebuilt from all digests instead when a session in the manifest is no
 longer in the dream or changed its project, when the digest prompt version changed, or with
 `--full`. After a rollback the manifest is the old one, so the next dream re-applies the sessions
 since then.
