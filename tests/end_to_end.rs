@@ -336,13 +336,16 @@ fn dreams_ship_claude_md_and_link_points_agents_at_them() {
     // By default the block goes into every account's global instructions.
     let (ok, out, err) = dreamer(&env, &["link", "work"]);
     assert!(ok, "{err}");
-    assert_eq!(out.lines().filter(|l| l.starts_with("added")).count(), 2, "{out}");
+    assert_eq!(out.lines().filter(|l| l.starts_with("added")).count(), 3, "{out}");
+    let settings = env.root.join("home/.claude/settings.json");
+    assert!(read(settings.clone()).contains("# dreamer:work"));
     let claude_md = read(env.root.join("home/.claude/CLAUDE.md"));
     assert!(claude_md.contains("@~/dreams/work/AGENTS.md"), "{claude_md}");
     let codex_md = read(env.root.join("home/.codex/AGENTS.md"));
     assert!(codex_md.contains("read ~/dreams/work/AGENTS.md") && !codex_md.contains('@'), "{codex_md}");
     assert!(dreamer(&env, &["link", "work", "--remove"]).0);
     assert_eq!(read(env.root.join("home/.claude/CLAUDE.md")), "");
+    assert_eq!(read(settings), "{}\n");
 
     // Or into given files, keeping what is in them.
     let mine = env.root.join("agent/CLAUDE.md");

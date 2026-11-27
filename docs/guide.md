@@ -184,7 +184,9 @@ A rollback also restores the dream's state, so the next run applies the sessions
 
 `dreamer link work` adds a marked block to each account's global instructions:
 `<claude dir>/CLAUDE.md` imports the dream's `AGENTS.md` (in context in every session), and
-`<codex home>/AGENTS.md` tells Codex to read it first. `--source` limits it to one account,
+`<codex home>/AGENTS.md` tells Codex to read it first. For Claude Code it also adds a
+`SessionStart` hook to `<claude dir>/settings.json` that loads the topic file of the repository a
+session starts in, so project memory is in context without the agent having to read it. `--source` limits it to one account,
 `--file` targets another agent's instructions file, `--remove` takes the block out. Link private
 memory only into accounts that should see it.
 

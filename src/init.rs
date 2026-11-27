@@ -474,7 +474,12 @@ pub fn run(cfg: &Config, config_path: &Path, yes: bool, input: &mut dyn BufRead,
             cfg.accounts.iter().map(|s| s.name.clone()).collect()
         };
         let targets = link::targets(cfg, &accounts)?;
-        let files = targets.iter().map(|t| tilde(&t.file)).collect::<Vec<_>>().join(", ");
+        let files = targets
+            .iter()
+            .flat_map(|t| std::iter::once(&t.file).chain(&t.settings))
+            .map(|f| tilde(f))
+            .collect::<Vec<_>>()
+            .join(", ");
         if io.confirm(&format!("  Add a note to {files} so these agents read the dream \"{dream}\"?"), true)? {
             for line in link::apply(dream, &cfg.dreams_dir().join(dream), &targets, false)? {
                 io.say(&format!("    {line}"));

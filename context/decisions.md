@@ -148,6 +148,13 @@ import, always in context) and `<codex home>/AGENTS.md` (a "read this first" not
 imports), per account so each subscription gets only the dreams meant for it. The block is
 replaced in place on re-runs and removable.
 
+For Claude Code it also adds a `SessionStart` hook to `<claude config dir>/settings.json` that
+prints `topics/<project>.md` of the repository the session starts in. The index alone left reading
+the topic to the agent, which skipped it. The hook is plain sh and git (no dreamer binary needed on
+machines that only clone a dream), names the project like dreamer does (main checkout folder,
+slugged) and is found again by its trailing `# dreamer:<dream>` comment, since JSON has no
+markers. serde_json's `preserve_order` keeps the user's key order.
+
 ## Install paths: release binaries, mise, a Homebrew formula in this repository
 
 A tag builds static binaries in CI (musl on Linux, so one file runs on any distribution) and

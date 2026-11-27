@@ -117,7 +117,8 @@ enum Cmd {
         force: bool,
     },
     /// Point agents at a dream: add (or update, or --remove) a block in each account's global
-    /// instructions (<claude dir>/CLAUDE.md imports it, <codex home>/AGENTS.md says to read it).
+    /// instructions (<claude dir>/CLAUDE.md imports it, <codex home>/AGENTS.md says to read it)
+    /// and a SessionStart hook in <claude dir>/settings.json that loads the repository's topic.
     Link {
         /// Dream name, or a folder with a dream (e.g. a clone of a published one).
         target: String,
@@ -387,6 +388,7 @@ fn link_cmd(cfg: &Config, target: &str, only: &[String], files: &[PathBuf], remo
                 file: PathBuf::from(config::expand_home(&f.to_string_lossy())),
                 style: link::style_for(f),
                 source: "file".into(),
+                settings: None,
             })
             .collect()
     };
