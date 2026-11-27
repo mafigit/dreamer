@@ -115,6 +115,8 @@ patterns = ['\bCUST-\d{6}\b'] # your own; the whole match is removed
 
 ## 7. What is kept, what is archived, what fades
 
+![How dreamer remembers](memory.png)
+
 Two kinds of content are treated differently.
 
 **Knowledge** (preferences, decisions, facts, procedures, gotchas) does not get vaguer with age.

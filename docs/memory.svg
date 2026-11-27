@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 770" width="1240" height="770" role="img" aria-label="How dreamer remembers: sessions are digested once; knowledge is merged into a topic file that keeps 40 entries, the least confirmed ones move word for word to an archive and return when confirmed again; the record of what was done fades from every session, to one line per month, to a count.">
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#261a70"/>
+      <stop offset="0.6" stop-color="#17104a"/>
+      <stop offset="1" stop-color="#0c0a2a"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#c9c4ee"/>
+    </marker>
+    <marker id="arrowGold" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#ffd166"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, "DejaVu Sans", sans-serif; fill: #ffffff; }
+      .h1 { font-size: 26px; font-weight: 700; }
+      .sub { font-size: 15px; fill: #c9c4ee; }
+      .title { font-size: 15px; font-weight: 700; }
+      .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 13.5px; font-weight: 700; }
+      .body { font-size: 13px; fill: #e4e1fa; }
+      .dim { font-size: 12.5px; fill: #b3adde; }
+      .tag { font-size: 12px; font-weight: 700; letter-spacing: 1.2px; fill: #17104a; }
+      .panel { fill: #ffffff; fill-opacity: 0.055; stroke: #ffffff; stroke-opacity: 0.16; }
+      .box { fill: #ffffff; fill-opacity: 0.09; stroke: #ffffff; stroke-opacity: 0.22; }
+      .line { stroke: #c9c4ee; stroke-width: 2; fill: none; }
+      .gold { stroke: #ffd166; stroke-width: 2; fill: none; }
+      .bar { fill: #e4e1fa; }
+      .dot { fill: #ffd166; }
+      .chip { fill: #9fdcff; }
+    </style>
+  </defs>
+
+  <rect width="1240" height="770" rx="28" fill="url(#night)"/>
+
+  <text x="40" y="54" class="h1">How dreamer remembers</text>
+  <text x="40" y="82" class="sub">Knowledge stays sharp however old it is. Only the record of what was done fades.</text>
+
+  <!-- left column: the day and the night -->
+  <rect x="40" y="200" width="250" height="100" rx="14" class="box"/>
+  <text x="60" y="232" class="title">Agent sessions</text>
+  <text x="60" y="255" class="body">Claude Code, Codex, ...</text>
+  <text x="60" y="279" class="dim">in folders with a .dreamer.toml</text>
+
+  <path d="M165 300V352" class="line" marker-end="url(#arrow)"/>
+
+  <rect x="40" y="356" width="250" height="118" rx="14" class="box"/>
+  <text x="60" y="388" class="title">Digest</text>
+  <text x="60" y="411" class="body">one LLM call per session,</text>
+  <text x="60" y="430" class="body">secrets removed first</text>
+  <text x="60" y="455" class="dim">kept even if the transcript goes</text>
+
+  <path d="M290 392C322 392 318 270 346 270" class="line" marker-end="url(#arrow)"/>
+  <text x="296" y="318" class="dim" transform="rotate(-72 296 318)">learnings</text>
+  <path d="M290 438C322 438 318 566 346 566" class="line" marker-end="url(#arrow)"/>
+  <text x="301" y="497" class="dim" transform="rotate(72 301 497)">summaries</text>
+
+  <!-- lane A: knowledge -->
+  <rect x="350" y="110" width="850" height="312" rx="18" class="panel"/>
+  <rect x="372" y="128" width="112" height="24" rx="12" fill="#ffd166"/>
+  <text x="428" y="145" text-anchor="middle" class="tag">KNOWLEDGE</text>
+  <text x="498" y="145" class="body">preferences, decisions, facts, procedures, gotchas</text>
+  <circle cx="930" cy="140" r="5" class="dot"/>
+  <text x="942" y="145" class="dim">= a session that confirmed the entry</text>
+
+  <rect x="372" y="176" width="222" height="222" rx="14" class="box"/>
+  <text x="390" y="206" class="title">Merge into the topic</text>
+  <text x="390" y="238" class="body">said again</text>
+  <text x="390" y="257" class="dim">→ add the session as a source</text>
+  <text x="390" y="291" class="body">no longer true</text>
+  <text x="390" y="310" class="dim">→ remove it</text>
+  <text x="390" y="344" class="body">old but still true</text>
+  <text x="390" y="363" class="dim">→ keep it, word for word</text>
+
+  <path d="M594 287H614" class="line" marker-end="url(#arrow)"/>
+
+  <rect x="618" y="176" width="240" height="222" rx="14" class="box"/>
+  <text x="636" y="206" class="mono">topics/shop.md</text>
+  <text x="636" y="227" class="dim">keeps 40 entries, best first</text>
+  <g>
+    <rect x="636" y="246" width="128" height="9" rx="4.5" class="bar"/>
+    <circle cx="790" cy="250.5" r="5" class="dot"/><circle cx="806" cy="250.5" r="5" class="dot"/><circle cx="822" cy="250.5" r="5" class="dot"/>
+    <rect x="636" y="272" width="104" height="9" rx="4.5" class="bar"/>
+    <circle cx="790" cy="276.5" r="5" class="dot"/><circle cx="806" cy="276.5" r="5" class="dot"/><circle cx="822" cy="276.5" r="5" class="dot"/>
+    <rect x="636" y="298" width="136" height="9" rx="4.5" class="bar"/>
+    <circle cx="790" cy="302.5" r="5" class="dot"/><circle cx="806" cy="302.5" r="5" class="dot"/>
+    <rect x="636" y="324" width="92" height="9" rx="4.5" class="bar"/>
+    <circle cx="790" cy="328.5" r="5" class="dot"/><circle cx="806" cy="328.5" r="5" class="dot"/>
+    <rect x="636" y="350" width="116" height="9" rx="4.5" class="bar"/>
+    <circle cx="790" cy="354.5" r="5" class="dot"/>
+    <text x="636" y="385" class="dim">each in full, with its sources</text>
+  </g>
+
+  <!-- topic <-> archive -->
+  <text x="914" y="222" text-anchor="middle" class="dim">more than 40:</text>
+  <text x="914" y="239" text-anchor="middle" class="dim">fewest sources,</text>
+  <text x="914" y="256" text-anchor="middle" class="dim">then oldest</text>
+  <path d="M862 270H962" class="gold" marker-end="url(#arrowGold)"/>
+  <path d="M966 318H866" class="gold" marker-end="url(#arrowGold)"/>
+  <text x="914" y="342" text-anchor="middle" class="dim">confirmed again:</text>
+  <text x="914" y="359" text-anchor="middle" class="dim">comes back</text>
+
+  <rect x="970" y="176" width="208" height="222" rx="14" class="box"/>
+  <text x="988" y="206" class="mono">shop.archive.md</text>
+  <text x="988" y="227" class="dim">the rest, word for word</text>
+  <g opacity="0.7">
+    <rect x="988" y="246" width="110" height="9" rx="4.5" class="bar"/><circle cx="1140" cy="250.5" r="5" class="dot"/>
+    <rect x="988" y="272" width="128" height="9" rx="4.5" class="bar"/><circle cx="1140" cy="276.5" r="5" class="dot"/>
+    <rect x="988" y="298" width="96" height="9" rx="4.5" class="bar"/><circle cx="1140" cy="302.5" r="5" class="dot"/>
+    <rect x="988" y="324" width="118" height="9" rx="4.5" class="bar"/><circle cx="1140" cy="328.5" r="5" class="dot"/>
+  </g>
+  <text x="988" y="366" class="dim">one link away from the</text>
+  <text x="988" y="383" class="dim">topic file, never blurred</text>
+
+  <!-- lane B: activity -->
+  <rect x="350" y="446" width="850" height="250" rx="18" class="panel"/>
+  <rect x="372" y="464" width="92" height="24" rx="12" fill="#9fdcff"/>
+  <text x="418" y="481" text-anchor="middle" class="tag">ACTIVITY</text>
+  <text x="478" y="481" class="body">what was done, listed at the end of each topic file</text>
+
+  <text x="372" y="524" class="title">last 30 days</text>
+  <g>
+    <rect x="372" y="538" width="40" height="46" rx="8" class="chip"/>
+    <rect x="420" y="538" width="40" height="46" rx="8" class="chip"/>
+    <rect x="468" y="538" width="40" height="46" rx="8" class="chip"/>
+    <rect x="516" y="538" width="40" height="46" rx="8" class="chip"/>
+    <rect x="564" y="538" width="40" height="46" rx="8" class="chip"/>
+    <rect x="612" y="538" width="40" height="46" rx="8" class="chip"/>
+  </g>
+  <text x="372" y="608" class="body">every session,</text>
+  <text x="372" y="626" class="dim">with date and summary</text>
+
+  <text x="690" y="524" class="title">up to 6 months</text>
+  <g opacity="0.55">
+    <rect x="690" y="538" width="72" height="46" rx="8" class="chip"/>
+    <rect x="770" y="538" width="72" height="46" rx="8" class="chip"/>
+    <rect x="850" y="538" width="72" height="46" rx="8" class="chip"/>
+  </g>
+  <text x="690" y="608" class="body">one line per month,</text>
+  <text x="690" y="626" class="dim">naming up to three sessions</text>
+
+  <text x="960" y="524" class="title">older</text>
+  <rect x="960" y="538" width="218" height="46" rx="8" class="chip" opacity="0.2"/>
+  <text x="1069" y="567" text-anchor="middle" class="body">12 sessions</text>
+  <text x="960" y="608" class="body">only a count</text>
+  <text x="960" y="626" class="dim">the sessions stay in sessions.md</text>
+
+  <path d="M372 652H1174" class="line" marker-end="url(#arrow)"/>
+  <text x="372" y="678" class="dim">newest session of the dream</text>
+  <text x="1178" y="678" text-anchor="end" class="dim">older</text>
+
+  <text x="40" y="738" class="sub">Nothing is deleted: the digests keep every learning in full, and every version of a dream is in Git.</text>
+</svg>

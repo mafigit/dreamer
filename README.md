@@ -105,6 +105,8 @@ goes to the archive first are the entries that the fewest sessions confirmed, an
 oldest. Only the record of what was done fades: sessions of the last month are listed one by
 one, earlier ones per month, and after half a year they are only counted.
 
+![How dreamer remembers: knowledge is merged into a topic file that keeps 40 entries, the rest moves word for word to an archive; the record of what was done fades from every session to one line per month to a count](docs/memory.png)
+
 Projects are named after the Git repository a session ran in. Every bullet ends with its sources,
 like `[claude:a1b2c3d4 2026-01-15]`, so an agent can judge how fresh it is.
 
