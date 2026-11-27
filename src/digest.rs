@@ -39,7 +39,7 @@ pub struct Digest {
 pub struct Record {
     /// The session as last seen. `meta.project` is the project it had then.
     pub meta: Meta,
-    /// The `.dreamer.toml` that covered the session when it was last seen, used once its folder
+    /// The mark that covered the session when it was last seen, used once its folder
     /// is gone (e.g. a removed worktree). Absent in digests from before 0.4.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<Remembered>,
@@ -55,7 +55,7 @@ pub struct Record {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Remembered {
     pub local: crate::local::Local,
-    /// Where the file was.
+    /// Where the mark was: the `.dreamer.toml`, or the folder the config listed.
     pub file: String,
 }
 
@@ -82,7 +82,7 @@ pub fn all(cfg: &Config) -> Vec<Record> {
     let mut files = Vec::new();
     crate::sources::walk(&cfg.state_dir().join("digests"), &|n| n.ends_with(".json"), &mut files);
     let mut out: Vec<Record> = files.iter().filter_map(|f| read_json(f)).collect();
-    let mut finder = crate::local::Finder::default();
+    let mut finder = crate::local::Finder::new(cfg);
     for r in &mut out {
         // Once the session's folder is gone, it keeps the file and project it had when last seen.
         if crate::local::folder_gone(&r.meta) {

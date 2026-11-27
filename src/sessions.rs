@@ -37,7 +37,7 @@ pub struct Meta {
     /// size:mtime of the transcript when it was read.
     pub stat_key: String,
     pub mtime_ms: u64,
-    /// The `.dreamer.toml` that applies, looked up fresh on every run.
+    /// The mark that applies (config folder or `.dreamer.toml`), looked up fresh on every run.
     #[serde(skip)]
     pub local: Option<crate::local::Local>,
 }
@@ -53,7 +53,7 @@ impl Meta {
         if self.source.is_empty() { &self.provider } else { &self.source }
     }
 
-    /// Covered by a `.dreamer.toml` that does not say `skip`.
+    /// Covered by a mark that does not say `skip`.
     pub fn is_read(&self) -> bool {
         self.local.as_ref().is_some_and(|l| !l.skip)
     }
@@ -149,7 +149,7 @@ pub fn titles(cfg: &Config) -> HashMap<String, String> {
     all
 }
 
-/// Metadata of every session, newest first, each with its `.dreamer.toml` and project. Leaves
+/// Metadata of every session, newest first, each with its mark and project. Leaves
 /// out dreamer's own LLM runs, sessions without a user turn and subagent sessions.
 pub fn list(cfg: &Config) -> Result<Vec<Meta>> {
     let index_file = cfg.state_dir().join("index.json");
@@ -189,7 +189,7 @@ pub fn list(cfg: &Config) -> Result<Vec<Meta>> {
     }
     let state = cfg.state_dir();
     let own = |m: &Meta| m.cwd.as_deref().is_some_and(|c| Path::new(c).starts_with(&state));
-    let mut finder = crate::local::Finder::default();
+    let mut finder = crate::local::Finder::new(cfg);
     let mut out: Vec<Meta> = files.into_values().filter(|m| !own(m) && m.user_turns > 0 && !m.is_subagent).collect();
     for m in &mut out {
         finder.apply(m);

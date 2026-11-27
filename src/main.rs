@@ -25,7 +25,8 @@ use std::path::PathBuf;
 /// Distill agent transcripts (Claude Code, Codex) into versioned Markdown memory.
 ///
 /// Start with `dreamer init`, or mark a folder yourself with `dreamer mark <dream>`; then run
-/// `dreamer dream`. Only sessions started in a marked folder (or below one) are read.
+/// `dreamer dream`. Only sessions started in a marked folder (or below one) are read. Marks are
+/// kept in the config (`dreams.<name>.folders`) or in a `.dreamer.toml` in the folder.
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
@@ -39,14 +40,16 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Set dreamer up step by step: finds your accounts and the folders your agents worked in,
-    /// suggests dreams to match, writes the .dreamer.toml files and links the agents.
+    /// suggests dreams to match, adds the folders to the config and links the agents.
     Init {
         /// Take every suggestion without asking.
         #[arg(long)]
         yes: bool,
     },
-    /// Write a .dreamer.toml: sessions started in this folder or below go into the named dream.
-    /// Without arguments, show which .dreamer.toml applies here.
+    /// Mark a folder: sessions started in it or below go into the named dream. Adds the folder to
+    /// `dreams.<name>.folders` in the config (and takes it out of other dreams'). With --skip,
+    /// --project or --file, writes a .dreamer.toml in the folder instead. Without arguments, show
+    /// which mark applies here.
     Mark {
         /// The dream (or several) for sessions from here, e.g. `work`.
         dreams: Vec<String>,
@@ -59,12 +62,15 @@ enum Cmd {
         /// Never read sessions from here.
         #[arg(long)]
         skip: bool,
+        /// Write a .dreamer.toml in the folder (e.g. to commit it) instead of changing the config.
+        #[arg(long)]
+        file: bool,
     },
     /// List the sessions that will be read, with their dream and project.
     Scan {
         /// Only sessions of this dream.
         dream: Option<String>,
-        /// Also list sessions that no .dreamer.toml covers (they are never read).
+        /// Also list sessions in unmarked folders (they are never read).
         #[arg(long)]
         all: bool,
         #[arg(long, default_value_t = 50)]
@@ -150,7 +156,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Init { yes } => {
             init::run(&cfg, &config_path, yes, &mut std::io::stdin().lock(), &mut std::io::stdout().lock())
         }
-        Cmd::Mark { dreams, dir, project, skip } => mark(dreams, dir, project, skip),
+        Cmd::Mark { dreams, dir, project, skip, file } => mark(&cfg, &config_path, dreams, dir, project, skip, file),
         Cmd::Scan { dream, all, limit, json } => scan(&cfg, dream, all, limit, json),
         Cmd::Sources => sources(&cfg),
         Cmd::Filters { test } => filters(&cfg, test),
@@ -207,18 +213,27 @@ fn run(cli: Cli) -> Result<()> {
     }
 }
 
-fn mark(dreams: Vec<String>, dir: Option<PathBuf>, project: Option<String>, skip: bool) -> Result<()> {
+fn mark(
+    cfg: &Config,
+    config_path: &std::path::Path,
+    dreams: Vec<String>,
+    dir: Option<PathBuf>,
+    project: Option<String>,
+    skip: bool,
+    file: bool,
+) -> Result<()> {
     let dir = match dir {
         Some(d) => d,
         None => std::env::current_dir()?,
     };
     let dir = dir.canonicalize().with_context(|| format!("{} does not exist", dir.display()))?;
-    if dreams.is_empty() && project.is_none() && !skip {
-        match local::Finder::default().nearest(&dir) {
-            Some(l) if l.skip => println!("{}: skip (sessions from here are never read)", l.file),
-            Some(l) => println!("{}: dream {}", l.file, l.dreams().join(", ")),
+    let home = config::home();
+    if dreams.is_empty() && project.is_none() && !skip && !file {
+        match local::Finder::new(cfg).for_dir(&dir) {
+            Some(l) if l.skip => println!("{}: skip (sessions from here are never read)", l.origin(&home)),
+            Some(l) => println!("{}: dream {}", l.origin(&home), l.dreams().join(", ")),
             None => println!(
-                "no .dreamer.toml in {} or above: sessions from here are never read.\nMark it with: dreamer mark <dream>",
+                "nothing marks {} or a folder above it: sessions from here are never read.\nMark it with: dreamer mark <dream>",
                 dir.display()
             ),
         }
@@ -227,13 +242,28 @@ fn mark(dreams: Vec<String>, dir: Option<PathBuf>, project: Option<String>, skip
     if let Some(bad) = dreams.iter().find(|d| !config::valid_name(d)) {
         bail!("\"{bad}\" is not a dream name (letters, digits, - and _)");
     }
-    let dream = match dreams.len() {
-        0 => None,
-        1 => Some(local::Dreams::One(dreams[0].clone())),
-        _ => Some(local::Dreams::Many(dreams)),
+    if file || project.is_some() || skip {
+        let dream = match dreams.len() {
+            0 => None,
+            1 => Some(local::Dreams::One(dreams[0].clone())),
+            _ => Some(local::Dreams::Many(dreams)),
+        };
+        let l = local::Local { dream, project, skip, file: String::new() };
+        println!("wrote {}", local::write_file(&dir, &l)?.display());
+        return Ok(());
+    }
+    let shown = link::show(&dir, &home);
+    let edit = config::Edit {
+        remove: vec![shown.clone()],
+        add: dreams.iter().map(|d| (d.clone(), vec![shown.clone()])).collect(),
+        ..Default::default()
     };
-    let l = local::Local { dream, project, skip, file: String::new() };
-    println!("wrote {}", local::write_file(&dir, &l)?.display());
+    config::write_edit(config_path, &edit)?;
+    let keys: Vec<String> = dreams.iter().map(|d| format!("dreams.{d}.folders")).collect();
+    println!("added {shown} to {} in {}", keys.join(", "), link::show(config_path, &home));
+    if dir.join(local::FILE_NAME).is_file() {
+        eprintln!("note: {} wins over the config; remove it to use the config", dir.join(local::FILE_NAME).display());
+    }
     Ok(())
 }
 
@@ -292,9 +322,7 @@ fn scan(cfg: &Config, dream: Option<String>, all: bool, limit: usize, json: bool
     if !json {
         eprintln!("{} of {} session(s) shown.", metas.len().min(limit), metas.len());
         if unread > 0 && !all {
-            eprintln!(
-                "{unread} more session(s) are in folders without a .dreamer.toml and are never read (scan --all lists them)."
-            );
+            eprintln!("{unread} more session(s) are in unmarked folders and are never read (scan --all lists them).");
         }
     }
     Ok(())

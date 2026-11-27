@@ -1,8 +1,8 @@
 # How dreamer works
 
 ```
- agent sessions          only folders covered by     one LLM call per      merged per dream       git commit + tag,
- (Claude Code, Codex) -> a .dreamer.toml are read -> session: a digest  -> and topic           -> publish, link
+ agent sessions          only marked folders         one LLM call per      merged per dream       git commit + tag,
+ (Claude Code, Codex) -> are read                 -> session: a digest  -> and topic           -> publish, link
 ```
 
 ## 0. Guided setup
@@ -17,11 +17,12 @@
   `private`). The plain `~/.claude` has no such name, so with several sets its dream is named
   after the login's domain (`sam@acme-corp.com` gives `acme-corp`, a mail provider gives
   `personal`). dreamer does not guess which account is for work: change any name when asked.
-- **Folders.** It takes the folders of all sessions that no `.dreamer.toml` covers yet,
-  suggests the parent when several folders share one (one file in `~/src` instead of ten), and
+- **Folders.** It takes the folders of all sessions that no mark covers yet (a worktree counts
+  as its repository, so marking that covers all its worktrees), suggests the parent when several folders share one (one mark for `~/src` instead of ten), and
   proposes the dream of the account that was used there most. Answer with Enter, another dream
   name, `n` to leave the folder unread, or `each` to decide per folder. Your home folder and
-  `/tmp` are offered but never suggested, because a file there covers too much.
+  `/tmp` are offered but never suggested, because a mark there covers too much. The marks go
+  into the config as `dreams.<name>.folders`; init writes no `.dreamer.toml`.
 - **Keeping sets apart.** With several sets it offers to write `exclude_sources`, so `work` never
   takes sessions of your personal accounts and the other way round.
 - **Agents.** It offers to add the `dreamer link` block to the instructions of the accounts that
@@ -31,25 +32,25 @@ Run it again any time: folders that are already marked are left alone.
 
 ## 1. Which sessions are read
 
-A session is read when a `.dreamer.toml` is in its folder or in any folder above it. The nearest
-file wins; files are not merged. Everything else is never digested and never sent to the LLM.
-`dreamer scan --all` lists those sessions as `(unmarked)`.
+A session is read when its folder, or any folder above it, is marked. A folder is marked by
+`dreams.<name>.folders` in the config or by a `.dreamer.toml` in it. The nearest mark wins, and in
+the same folder the file wins over the config; marks are not merged. Everything else is never
+digested and never sent to the LLM. `dreamer scan --all` lists those sessions as `(unmarked)`.
 
 A session's folder is the agent's working directory. One exception: a session started outside a
 Git repository whose tools mostly worked in one subfolder counts as that subfolder. So an agent
-started in `~/src` that worked in `~/src/app` uses `~/src/app/.dreamer.toml` if there is one, and
-`~/src/.dreamer.toml` otherwise.
+started in `~/src` that worked in `~/src/app` uses the mark of `~/src/app` if there is one, and
+that of `~/src` otherwise.
 
-**Worktrees.** A linked Git worktree with no `.dreamer.toml` in it or above it uses the file of
-its main checkout, so worktrees that an agent tool keeps in a folder of its own are covered even
-when the file is not committed. All worktrees of a repository are one project.
+**Worktrees.** A linked Git worktree with no mark on it or above it uses the mark of its main
+checkout, so worktrees that an agent tool keeps in a folder of its own are covered too. All worktrees of a repository are one project.
 
 **Parallel sessions.** Each session is a transcript of its own, so any number can run in one
 repository at the same time. A session written to in the last `settle_minutes` is still running
 and waits for the next run.
 
-**Removed folders.** dreamer looks the file up again on every run, so changes take effect at once.
-It also remembers, with each session's digest, the file and project the session last had. When the
+**Removed folders.** dreamer looks the mark up again on every run, so changes take effect at once.
+It also remembers, with each session's digest, the mark and project the session last had. When the
 folder is gone (a worktree removed after merging, a deleted scratch folder), that is what counts,
 so what was learned there stays in its dream.
 
@@ -57,20 +58,29 @@ Also left out: dreamer's own LLM runs, sessions without a user message, and suba
 
 ## 2. Which dream a session goes into
 
-The `.dreamer.toml` says so:
+The mark says so. In the config (`dreamer mark work` writes it):
+
+```toml
+[dreams.work]
+folders = ["~/src", "~/jobs"]   # a folder listed under two dreams goes into both
+```
+
+Or in a `.dreamer.toml` in the folder, which can also say more:
 
 ```toml
 dream = "work"                 # one dream
 dream = ["work", "everything"] # or several
+project = "shop"               # see below
+skip = true                    # leave the folder out
 ```
 
-Without a `dream` line the session goes into the dream named `default`. `skip = true` leaves the
-folder out. A dream exists as soon as a file names it; names use letters, digits, `-` and `_`.
+A file without a `dream` line sends its sessions to the dream named `default`. A dream exists as
+soon as a mark names it; names use letters, digits, `-` and `_`.
 
 The only other thing that decides membership is `exclude_sources` in the config: a dream never
 takes sessions of the accounts listed there.
 
-There are no rules, keywords or guesses. To change where a folder's sessions go, change its file.
+There are no rules, keywords or guesses. To change where a folder's sessions go, change its mark.
 
 ## 3. Project names
 
@@ -79,7 +89,7 @@ Learnings are filed per project. The project of a session is, in this order:
 1. `project` in its `.dreamer.toml`;
 2. the name of the Git repository it ran in (a linked worktree has the name of its main
    repository, so all worktrees are one project);
-3. outside a repository: the first folder below the one that holds the `.dreamer.toml`;
+3. outside a repository: the first folder below the marked one;
 4. otherwise none, and its learnings go under a category (`software`, `household`, `health`, ...).
 
 ## 4. Accounts

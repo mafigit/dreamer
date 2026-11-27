@@ -39,7 +39,7 @@
   <rect x="40" y="200" width="250" height="100" rx="14" class="box"/>
   <text x="60" y="232" class="title">Agent sessions</text>
   <text x="60" y="255" class="body">Claude Code, Codex, ...</text>
-  <text x="60" y="279" class="dim">in folders with a .dreamer.toml</text>
+  <text x="60" y="279" class="dim">in marked folders</text>
 
   <path d="M165 300V352" class="line" marker-end="url(#arrow)"/>
 

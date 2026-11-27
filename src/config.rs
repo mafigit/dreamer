@@ -1,5 +1,5 @@
-//! The optional config file. dreamer works without one: accounts are found in the home directory
-//! and `.dreamer.toml` files say which dream a folder's sessions belong to.
+//! The optional config file. dreamer works without one: accounts are found in the home directory.
+//! A folder is marked for a dream by `dreams.<name>.folders` here or by a `.dreamer.toml` in it.
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -42,6 +42,9 @@ pub struct Config {
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct DreamCfg {
+    /// Folders whose sessions go into this dream, with every folder below them. A `.dreamer.toml`
+    /// in the same folder or a nearer one wins.
+    pub folders: Vec<String>,
     /// Git remote that this dream is pushed to; the dream folder is the repository root.
     pub remote: Option<String>,
     /// Branch on the remote. Default: main.
@@ -126,6 +129,89 @@ pub fn default_path() -> PathBuf {
     }
 }
 
+/// A folder as written in the config: `~` expanded, no trailing slash.
+pub fn folder(f: &str) -> PathBuf {
+    Path::new(&expand_home(f)).components().collect()
+}
+
+/// Changes to the config file. Comments, order and other keys stay as they are.
+#[derive(Default, Debug)]
+pub struct Edit {
+    /// Folders to take out of every dream's `folders` first.
+    pub remove: Vec<String>,
+    /// Dream -> folders to add to its `folders`.
+    pub add: BTreeMap<String, Vec<String>>,
+    /// Dream -> its new `exclude_sources`.
+    pub exclude: BTreeMap<String, Vec<String>>,
+}
+
+impl Edit {
+    pub fn is_empty(&self) -> bool {
+        self.remove.is_empty() && self.add.is_empty() && self.exclude.is_empty()
+    }
+}
+
+fn dream_table<'a>(doc: &'a mut toml_edit::DocumentMut, name: &str) -> Result<&'a mut toml_edit::Table> {
+    let dreams = doc.entry("dreams").or_insert_with(|| {
+        let mut t = toml_edit::Table::new();
+        t.set_implicit(true);
+        toml_edit::Item::Table(t)
+    });
+    let dreams = dreams.as_table_mut().context("`dreams` in the config is not a table")?;
+    dreams
+        .entry(name)
+        .or_insert(toml_edit::table())
+        .as_table_mut()
+        .with_context(|| format!("dreams.{name} is not a table"))
+}
+
+/// The config text with `e` applied.
+pub fn edit(text: &str, e: &Edit) -> Result<String> {
+    let mut doc: toml_edit::DocumentMut = text.parse().context("parsing the config")?;
+    let same = |a: &str, b: &str| folder(a) == folder(b);
+    if let Some(dreams) = doc.get_mut("dreams").and_then(|d| d.as_table_like_mut()) {
+        for (_, d) in dreams.iter_mut() {
+            if let Some(list) = d.get_mut("folders").and_then(|f| f.as_array_mut()) {
+                list.retain(|v| !v.as_str().is_some_and(|s| e.remove.iter().any(|r| same(s, r))));
+            }
+        }
+    }
+    for (dream, folders) in &e.add {
+        let t = dream_table(&mut doc, dream)?;
+        let list = t
+            .entry("folders")
+            .or_insert(toml_edit::value(toml_edit::Array::new()))
+            .as_array_mut()
+            .with_context(|| format!("dreams.{dream}.folders is not a list"))?;
+        for f in folders {
+            if !list.iter().any(|v| v.as_str().is_some_and(|s| same(s, f))) {
+                list.push(f.as_str());
+            }
+        }
+    }
+    for (dream, sources) in &e.exclude {
+        let t = dream_table(&mut doc, dream)?;
+        t["exclude_sources"] = toml_edit::value(sources.iter().map(String::as_str).collect::<toml_edit::Array>());
+    }
+    let mut out = doc.to_string();
+    if text.trim().is_empty() {
+        out = format!(
+            "# dreamer config. All keys and their defaults: config.example.toml in the dreamer repository.\n{out}"
+        );
+    }
+    Ok(out)
+}
+
+/// Apply `e` to the config file at `path`, creating it when there is none.
+pub fn write_edit(path: &Path, e: &Edit) -> Result<()> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let new = edit(&text, e).with_context(|| format!("editing {}", path.display()))?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, new).with_context(|| format!("writing {}", path.display()))
+}
+
 /// A dream name is a folder name and part of Git tags.
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
@@ -200,6 +286,9 @@ impl Config {
             if !valid_name(name) {
                 bail!("dreams.{name}: names may only use letters, digits, - and _");
             }
+            if let Some(f) = d.folders.iter().find(|f| !folder(f).is_absolute()) {
+                bail!("dreams.{name}.folders: \"{f}\" is not an absolute path (or ~/...)");
+            }
             for s in &d.exclude_sources {
                 if self.source(s).is_none() {
                     let known: Vec<&str> = self.accounts.iter().map(|a| a.name.as_str()).collect();
@@ -225,6 +314,17 @@ impl Config {
     /// The settings of a dream; defaults when the config does not mention it.
     pub fn dream(&self, name: &str) -> DreamCfg {
         self.dreams.get(name).cloned().unwrap_or_default()
+    }
+
+    /// Each folder of `dreams.<name>.folders`, with the dreams that list it.
+    pub fn folder_marks(&self) -> BTreeMap<PathBuf, Vec<String>> {
+        let mut out: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+        for (name, d) in &self.dreams {
+            for f in &d.folders {
+                out.entry(folder(f)).or_default().push(name.clone());
+            }
+        }
+        out
     }
 
     pub fn state_dir(&self) -> PathBuf {
@@ -322,5 +422,45 @@ mod tests {
         assert!(bad_regex.prepare(h.path(), &[]).is_err());
         let bad_filter: Config = toml::from_str("[redact]\noff = [\"nope\"]\n").unwrap();
         assert!(bad_filter.prepare(h.path(), &[]).is_err());
+    }
+
+    #[test]
+    fn edits_keep_the_rest_of_the_file() {
+        let text =
+            "# mine\nllm = [\"x\"]\n\n[dreams.work]\nremote = \"r\" # pushed\nfolders = [\"~/code\", \"/srv/old/\"]\n";
+        let mut e = Edit { remove: vec!["/srv/old".into()], ..Default::default() };
+        e.add.insert("work".into(), vec!["~/code".into(), "~/jobs".into()]);
+        e.add.insert("home".into(), vec!["~".into()]);
+        e.exclude.insert("home".into(), vec!["claude-work".into()]);
+        let out = edit(text, &e).unwrap();
+        assert!(out.starts_with("# mine\nllm = [\"x\"]\n\n[dreams.work]\nremote = \"r\" # pushed\n"), "{out}");
+        assert!(out.contains("folders = [\"~/code\", \"~/jobs\"]"), "{out}");
+        assert!(out.contains("[dreams.home]\nfolders = [\"~\"]\nexclude_sources = [\"claude-work\"]"), "{out}");
+        assert!(!out.contains("[dreams]"), "{out}");
+        let cfg: Config = toml::from_str(&out).unwrap();
+        assert_eq!(cfg.dreams["work"].folders, ["~/code", "~/jobs"]);
+
+        let fresh = edit("", &e).unwrap();
+        assert!(fresh.starts_with("# dreamer config.") && toml::from_str::<Config>(&fresh).is_ok(), "{fresh}");
+        // Moving a folder to another dream.
+        let mut mv = Edit { remove: vec![format!("{}/code", home())], ..Default::default() };
+        mv.add.insert("home".into(), vec!["~/code".into()]);
+        let cfg: Config = toml::from_str(&edit(&out, &mv).unwrap()).unwrap();
+        assert_eq!(
+            (cfg.dreams["work"].folders.clone(), cfg.dreams["home"].folders.clone()),
+            (vec!["~/jobs".to_string()], vec!["~".to_string(), "~/code".to_string()])
+        );
+    }
+
+    #[test]
+    fn folders_name_their_dreams() {
+        let h = home_with(&[".claude/projects"]);
+        let cfg: Config =
+            toml::from_str("[dreams.a]\nfolders = [\"/x/\", \"/y\"]\n[dreams.b]\nfolders = [\"/x\"]\n").unwrap();
+        let marks = cfg.prepare(h.path(), &[]).unwrap().folder_marks();
+        assert_eq!(marks[Path::new("/x")], ["a", "b"]);
+        assert_eq!(marks[Path::new("/y")], ["a"]);
+        let relative: Config = toml::from_str("[dreams.a]\nfolders = [\"code\"]\n").unwrap();
+        assert!(relative.prepare(h.path(), &[]).is_err());
     }
 }

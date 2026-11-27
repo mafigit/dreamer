@@ -6,9 +6,9 @@ Reads the transcripts of your coding agents (Claude Code, Codex), distills what 
 writes it as versioned Markdown memory that any agent can read. It works like Claude Code's
 memory, but for every provider and for all sessions at once.
 
-You decide per folder what goes where: a `.dreamer.toml` in a folder says which memory (a
-"dream") the sessions started there belong to. Sessions from folders without one are never read
-and never sent to the LLM. There is nothing else to configure.
+You decide per folder what goes where: each marked folder belongs to a memory (a "dream"), and so
+do the sessions started in it or below it. The marks live in the config (`dreamer mark work`
+writes them). Sessions from unmarked folders are never read and never sent to the LLM.
 
 **Why "dreamer"?** While you dream, you work through what you experienced during the day: most
 of it fades, and what matters is kept. dreamer does that for your agents. Their sessions are the
@@ -68,7 +68,17 @@ dreamer link work                              # tell Claude Code and Codex to r
 Run `dreamer dream` again whenever you like (cron, a systemd timer); runs with nothing new do
 nothing.
 
-## .dreamer.toml
+## Marking folders
+
+`dreamer mark` adds the folder to the config:
+
+```toml
+[dreams.work]
+folders = ["~/src/client-app", "~/jobs"]
+```
+
+For anything else, put a `.dreamer.toml` in the folder (`dreamer mark --skip`, `--project`, or
+`--file` to write one you can commit):
 
 ```toml
 dream = "work"           # or several: ["work", "everything"]. Without it: the dream "default"
@@ -76,18 +86,18 @@ project = "client-app"   # optional: project name, instead of the repository's n
 skip = true              # optional: never read sessions from here (e.g. under an NDA)
 ```
 
-- The file covers its folder and every folder below it; the nearest file wins. One file in
-  `~/src` covers all your repositories; a repository can still have its own.
+- A mark covers its folder and every folder below it; the nearest mark wins, and in the same
+  folder a `.dreamer.toml` wins over the config. `~/src` in the config covers all your
+  repositories; one of them can still have its own mark or `skip`.
 - If you start an agent above your repositories (say in `~/src`) and it works in `~/src/app`,
   the session counts as `~/src/app`.
-- Commit the file with a repository and it holds on every machine and in every worktree.
-  Uncommitted, it still covers the repository's worktrees, also ones an agent tool keeps in a
-  folder of its own.
+- A repository's mark also covers its worktrees, also ones an agent tool keeps in a folder of its
+  own. A committed `.dreamer.toml` holds on every machine.
 - Any number of sessions can run in one repository at once; each is read on its own. Sessions
   still being written to wait for the next run.
 - When a folder is removed (a merged worktree, a deleted scratch folder), its sessions keep the
   dream and project they last had there. Nothing learned in a worktree is lost with it.
-- `dreamer mark` without arguments shows which file applies in the current folder.
+- `dreamer mark` without arguments shows which mark applies in the current folder.
 
 ## What a dream looks like
 
@@ -120,9 +130,9 @@ like `[claude:a1b2c3d4 2026-01-15]`, so an agent can judge how fresh it is.
 
 ```sh
 dreamer init                      # guided setup (--yes takes every suggestion)
-dreamer mark work                 # mark the current folder (--dir, --project, --skip)
+dreamer mark work                 # mark the current folder (--dir; --project, --skip, --file write a .dreamer.toml)
 dreamer scan                      # sessions that will be read, with dream and project
-dreamer scan --all                # also the ones no .dreamer.toml covers
+dreamer scan --all                # also the ones in unmarked folders
 dreamer dream                     # update all dreams; or: dreamer dream work
 dreamer dream --dry-run           # what would change, no LLM calls
 dreamer dream work --full         # rebuild from all digests
@@ -172,7 +182,7 @@ dreamer link ~/.dreams/work
 
 ## Privacy
 
-- Folders without a `.dreamer.toml` (in them or above them) and folders with `skip` are never read.
+- Unmarked folders and folders with `skip` are never read.
 - Secrets are removed before a transcript goes to the LLM and before anything is written. Built-in
   filters cover the tokens of about 50 services (GitHub, AWS, OpenAI, Anthropic, Slack, Stripe,
   ...), private keys, JWTs, auth headers, passwords in URLs and in `password=...` assignments,

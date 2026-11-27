@@ -1,5 +1,7 @@
-//! `.dreamer.toml` says which dream the sessions of a folder belong to. It covers the folder it is
-//! in and every folder below; the nearest file wins. Sessions that no file covers are never read.
+//! Which dream the sessions of a folder belong to. A folder is marked by `dreams.<name>.folders` in
+//! the config or by a `.dreamer.toml` in it (which can also say `skip` or `project`). A mark covers
+//! the folder and every folder below; the nearest one wins, and in the same folder the file wins.
+//! Sessions that nothing covers are never read.
 
 use crate::project;
 use crate::sessions::Meta;
@@ -31,7 +33,7 @@ pub struct Local {
     /// Never read sessions from here.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub skip: bool,
-    /// The file this came from.
+    /// The `.dreamer.toml` this came from, or the folder when the config lists it.
     #[serde(skip)]
     pub file: String,
 }
@@ -45,9 +47,30 @@ impl Local {
         }
     }
 
-    /// The folder the file is in.
+    /// A mark from `dreams.<name>.folders` in the config.
+    pub fn listed(dir: &Path, dreams: &[String]) -> Local {
+        let dream = match dreams {
+            [one] => Dreams::One(one.clone()),
+            many => Dreams::Many(many.to_vec()),
+        };
+        Local { dream: Some(dream), file: dir.to_string_lossy().into_owned(), ..Default::default() }
+    }
+
+    /// From the config rather than a `.dreamer.toml`.
+    pub fn in_config(&self) -> bool {
+        Path::new(&self.file).file_name().is_none_or(|n| n != FILE_NAME)
+    }
+
+    /// The marked folder.
     pub fn dir(&self) -> &Path {
-        Path::new(&self.file).parent().unwrap_or(Path::new("/"))
+        let f = Path::new(&self.file);
+        if self.in_config() { f } else { f.parent().unwrap_or(Path::new("/")) }
+    }
+
+    /// Where the mark is, for people: the file, or the folder and the config key.
+    pub fn origin(&self, home: &str) -> String {
+        let shown = crate::link::show(Path::new(&self.file), home);
+        if self.in_config() { format!("{shown} (config: dreams.{}.folders)", self.dreams().join("/")) } else { shown }
     }
 }
 
@@ -72,13 +95,27 @@ pub fn write_file(dir: &Path, l: &Local) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Looks up `.dreamer.toml` files, reading each folder at most once per run.
+/// Looks up the marks, reading each folder at most once per run.
 #[derive(Default)]
 pub struct Finder {
     dirs: HashMap<PathBuf, Option<Local>>,
+    /// Folder -> dreams, from `dreams.<name>.folders` in the config.
+    listed: HashMap<PathBuf, Vec<String>>,
 }
 
 impl Finder {
+    pub fn new(cfg: &crate::config::Config) -> Finder {
+        let mut listed = HashMap::new();
+        for (dir, dreams) in cfg.folder_marks() {
+            // Transcripts may name a folder by its real path (/private/tmp for /tmp).
+            if let Ok(real) = dir.canonicalize() {
+                listed.entry(real).or_insert_with(|| dreams.clone());
+            }
+            listed.insert(dir, dreams);
+        }
+        Finder { dirs: HashMap::new(), listed }
+    }
+
     fn in_dir(&mut self, dir: &Path) -> Option<Local> {
         if let Some(hit) = self.dirs.get(dir) {
             return hit.clone();
@@ -91,23 +128,24 @@ impl Finder {
                 None
             }
         });
+        let found = found.or_else(|| self.listed.get(dir).map(|d| Local::listed(dir, d)));
         self.dirs.insert(dir.to_path_buf(), found.clone());
         found
     }
 
-    /// The nearest file in `start` or any folder above it.
+    /// The nearest mark in `start` or any folder above it.
     pub fn nearest(&mut self, start: &Path) -> Option<Local> {
         start.ancestors().find_map(|d| self.in_dir(d))
     }
 
-    /// The file that applies to `dir`: the nearest one at or above it, else, in a linked worktree,
+    /// The mark that applies to `dir`: the nearest one at or above it, else, in a linked worktree,
     /// the one that applies to its main checkout. So a worktree that an agent tool keeps somewhere
-    /// else is covered by the repository's file even when that file is not committed.
+    /// else is covered by the repository's mark.
     pub fn for_dir(&mut self, dir: &Path) -> Option<Local> {
         self.nearest(dir).or_else(|| project::main_repo(dir).and_then(|main| self.nearest(&main)))
     }
 
-    /// Give a session its `.dreamer.toml` and its project name. Both are looked up on every run,
+    /// Give a session its mark and its project name. Both are looked up on every run,
     /// so a new or changed file takes effect at once.
     pub fn apply(&mut self, m: &mut Meta) {
         m.local = None;
@@ -125,8 +163,8 @@ impl Finder {
     }
 }
 
-/// The session's folder no longer exists (e.g. a removed worktree), so its `.dreamer.toml` and
-/// project can no longer be looked up.
+/// The session's folder no longer exists (e.g. a removed worktree), so its mark and project can no
+/// longer be looked up.
 pub fn folder_gone(m: &Meta) -> bool {
     let Some(cwd) = m.cwd.as_deref().map(Path::new) else { return false };
     if !cwd.is_dir() {
@@ -156,6 +194,42 @@ mod tests {
         std::fs::write(tmp.path().join("src/app/.dreamer.toml"), "skip = true\n").unwrap();
         assert!(Finder::default().nearest(&deep).unwrap().skip);
         assert!(Finder::default().nearest(tmp.path()).is_none());
+    }
+
+    #[test]
+    fn config_folders_mark_too_and_a_file_in_the_same_folder_wins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        for d in ["code/app/.git", "code/private/.git", "code/app/sub/.git"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let r = root.display();
+        let cfg: crate::config::Config =
+            toml::from_str(&format!("[dreams.work]\nfolders = [\"{r}/code\", \"{r}/code/app/sub\"]\n")).unwrap();
+        let mut f = Finder::new(&cfg);
+
+        let mut m = meta(&root.join("code/app"), None);
+        f.apply(&mut m);
+        let l = m.local.clone().unwrap();
+        assert_eq!((l.dreams(), l.in_config(), l.dir()), (vec!["work".to_string()], true, root.join("code").as_path()));
+        assert_eq!(m.project, "app");
+        assert!(l.origin("/nowhere").ends_with("/code (config: dreams.work.folders)"));
+
+        // A file is for what the config cannot say: skip, a project name.
+        std::fs::write(root.join("code/private/.dreamer.toml"), "skip = true\n").unwrap();
+        let mut m = meta(&root.join("code/private"), None);
+        Finder::new(&cfg).apply(&mut m);
+        assert!(m.local.unwrap().skip);
+        // Below a skipped folder, a nearer config entry still wins.
+        std::fs::write(root.join("code/app/.dreamer.toml"), "skip = true\n").unwrap();
+        let mut m = meta(&root.join("code/app/sub"), None);
+        Finder::new(&cfg).apply(&mut m);
+        assert!(m.is_read());
+        // In the same folder, the file wins over the config.
+        std::fs::write(root.join("code/app/sub/.dreamer.toml"), "dream = \"other\"\n").unwrap();
+        let mut m = meta(&root.join("code/app/sub"), None);
+        Finder::new(&cfg).apply(&mut m);
+        assert_eq!(m.dreams(), ["other"]);
     }
 
     #[test]

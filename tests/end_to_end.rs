@@ -265,14 +265,21 @@ fn only_marked_folders_are_read() {
     transcript(&env, "cccc0003-0000-0000-0000-000000000003", &repos.join("plain"), "plain work");
 
     let client = repos.join("client");
+    // A mark goes into the config; first by mistake into another dream, then moved.
+    assert!(dreamer(&env, &["mark", "private", "--dir", client.to_str().unwrap()]).0);
     let (ok, out, err) = dreamer(&env, &["mark", "work", "--dir", client.to_str().unwrap()]);
     assert!(ok, "{err}");
-    assert!(out.contains("wrote"), "{out}");
-    assert!(read(client.join(".dreamer.toml")).contains("dream = \"work\""));
+    assert!(out.contains("to dreams.work.folders"), "{out}");
+    let cfg = read(env.config.clone());
+    assert!(cfg.contains(&format!("[dreams.work]\nfolders = [\"{}\"]", client.display())), "{cfg}");
+    assert!(cfg.contains("[dreams.private]\nfolders = []"), "{cfg}");
+    assert!(!client.join(".dreamer.toml").exists());
+    // Settings the config does not hold go into a .dreamer.toml.
     assert!(dreamer(&env, &["mark", "--skip", "--dir", repos.join("secret").to_str().unwrap()]).0);
-    // The file in `client` also covers `client/src`.
+    assert!(read(repos.join("secret/.dreamer.toml")).contains("skip = true"));
+    // The mark of `client` also covers `client/src`.
     let (_, shown, _) = dreamer(&env, &["mark", "--dir", repos.join("client/src").to_str().unwrap()]);
-    assert!(shown.contains("client/.dreamer.toml: dream work"), "{shown}");
+    assert!(shown.contains("client (config: dreams.work.folders): dream work"), "{shown}");
     let (_, shown, _) = dreamer(&env, &["mark", "--dir", repos.join("plain").to_str().unwrap()]);
     assert!(shown.contains("never read"), "{shown}");
 
@@ -301,8 +308,9 @@ fn only_marked_folders_are_read() {
         }
     }
 
-    // Taking a folder out later removes what was learned there.
-    fs::write(client.join(".dreamer.toml"), "skip = true\n").unwrap();
+    // Taking a folder out later removes what was learned there. A file wins over the config.
+    let (ok, _, err) = dreamer(&env, &["mark", "--skip", "--dir", client.to_str().unwrap()]);
+    assert!(ok, "{err}");
     let (ok, _, err) = dreamer(&env, &["dream", "work"]);
     assert!(ok, "{err}");
     assert!(err.contains("full rebuild"), "{err}");
@@ -380,18 +388,25 @@ fn init_suggests_a_dream_per_account_set_and_sets_everything_up() {
         "{out}"
     );
 
-    // One file per parent folder, named after the account that worked there.
-    assert_eq!(read(env.root.join("src/.dreamer.toml")).lines().last(), Some("dream = \"acme-corp\""));
-    assert_eq!(read(env.root.join("jobs/.dreamer.toml")).lines().last(), Some("dream = \"work\""));
+    // One mark per parent folder, for the dream of the account that worked there, and the accounts
+    // kept apart. All of it in the config, which keeps its lines; no .dreamer.toml anywhere.
+    let cfg = read(env.config.clone());
+    let r = env.root.display();
+    assert!(cfg.starts_with("llm = "), "{cfg}");
+    assert!(
+        cfg.contains(&format!("[dreams.acme-corp]\nfolders = [\"{r}/src\"]\nexclude_sources = [\"claude-work\"]")),
+        "{cfg}"
+    );
+    assert!(
+        cfg.contains(&format!("[dreams.work]\nfolders = [\"{r}/jobs\"]\nexclude_sources = [\"claude\", \"codex\"]")),
+        "{cfg}"
+    );
+    for d in ["src", "jobs", "home"] {
+        assert!(!env.root.join(d).join(".dreamer.toml").exists(), "{d}");
+    }
     // The home folder is offered but not marked unless asked.
     assert!(out.contains("started in your home folder itself"), "{out}");
-    assert!(!env.root.join("home/.dreamer.toml").exists());
-
-    // The accounts are kept apart, and the existing config keeps its lines.
-    let cfg = read(env.config.clone());
-    assert!(cfg.starts_with("llm = "), "{cfg}");
-    assert!(cfg.contains("[dreams.acme-corp]\nexclude_sources = [\"claude-work\"]"), "{cfg}");
-    assert!(cfg.contains("[dreams.work]\nexclude_sources = [\"claude\", \"codex\"]"), "{cfg}");
+    assert!(!cfg.contains("\"~\""), "{cfg}");
 
     // Each account's agents are pointed at their own dream.
     assert!(read(env.root.join("home/.claude/CLAUDE.md")).contains("dreamer:acme-corp begin"));
@@ -419,11 +434,10 @@ fn init_answers_decide_per_folder() {
     let answers = "\n\neach\n\nn\nn\n\nn\ny\nn\n";
     let (ok, out, err) = dreamer_in(&env, &["init"], answers);
     assert!(ok, "{err}");
-    assert!(read(env.root.join("jobs/client-a/.dreamer.toml")).contains("dream = \"work\""), "{out}");
-    for unmarked in ["jobs/client-b", "jobs", "src", "home"] {
-        assert!(!env.root.join(unmarked).join(".dreamer.toml").exists(), "{unmarked}\n{out}");
-    }
-    assert!(!read(env.config.clone()).contains("[dreams."), "{out}");
+    let cfg = read(env.config.clone());
+    let r = env.root.display();
+    assert!(cfg.contains(&format!("[dreams.work]\nfolders = [\"{r}/jobs/client-a\"]\n")), "{cfg}\n{out}");
+    assert!(!cfg.contains("exclude_sources") && !cfg.contains("[dreams.acme"), "{cfg}");
     assert!(!env.root.join("home/.claude-work/CLAUDE.md").exists(), "{out}");
     assert!(out.contains("Done. 1 session(s) will be read."), "{out}");
 }
@@ -437,9 +451,10 @@ fn init_with_one_account_set_asks_for_one_dream() {
     let (ok, out, err) = dreamer_in(&env, &["init"], "notes\n\nnotes\ny\nn\n");
     assert!(ok, "{err}");
     assert!(out.contains("One set of accounts"), "{out}");
-    assert!(read(env.root.join("src/acme-app/.dreamer.toml")).contains("dream = \"notes\""), "{out}");
-    assert!(read(env.root.join("home/.dreamer.toml")).contains("dream = \"notes\""), "{out}");
-    assert!(!read(env.config.clone()).contains("[dreams."));
+    let cfg = read(env.config.clone());
+    let r = env.root.display();
+    assert!(cfg.contains(&format!("[dreams.notes]\nfolders = [\"~\", \"{r}/src/acme-app\"]\n")), "{cfg}\n{out}");
+    assert!(!cfg.contains("exclude_sources"), "{cfg}");
     assert!(!env.root.join("home/.claude/CLAUDE.md").exists());
     assert!(out.contains("Done. 2 session(s) will be read."), "{out}");
 
@@ -448,12 +463,12 @@ fn init_with_one_account_set_asks_for_one_dream() {
     fs::remove_file(env.root.join("src/.dreamer.toml")).unwrap();
     let (ok, out, _) = dreamer_in(&env, &["init"], "\n\nn\n");
     assert!(ok && out.contains("Nothing written."), "{out}");
-    assert!(!env.root.join("src/acme-app/.dreamer.toml").exists());
+    assert!(!read(env.config.clone()).contains("[dreams"));
 
     // So does input that ends early: no silent "yes" to the rest.
     let (ok, _, err) = dreamer_in(&env, &["init"], "\n\n");
     assert!(!ok && err.contains("input ended"), "{err}");
-    assert!(!env.root.join("src/acme-app/.dreamer.toml").exists());
+    assert!(!read(env.config.clone()).contains("[dreams"));
 }
 
 #[test]
@@ -541,6 +556,30 @@ fn a_worktree_kept_elsewhere_uses_the_repository_file_and_survives_its_removal()
     assert!(ok, "{err}");
     assert!(!err.contains("full rebuild") && err.contains("0 new"), "{err}");
     assert!(read(sessions).contains("abab0001"));
+}
+
+#[test]
+fn init_offers_worktrees_as_their_repository() {
+    let env = setup();
+    fs::remove_file(env.root.join("home/.dreamer.toml")).unwrap();
+    let repo = env.root.join("repos/shop");
+    let wts = env.root.join("home/.t3/worktrees/shop");
+    for name in ["a", "b"] {
+        fs::create_dir_all(repo.join(".git/worktrees").join(name)).unwrap();
+        let wt = wts.join(format!("t3-{name}"));
+        fs::create_dir_all(&wt).unwrap();
+        fs::write(wt.join(".git"), format!("gitdir: {}/.git/worktrees/{name}\n", repo.display())).unwrap();
+    }
+    transcript(&env, "acac0001-0000-0000-0000-000000000001", &wts.join("t3-a"), "fix the cart");
+    transcript(&env, "acac0002-0000-0000-0000-000000000002", &wts.join("t3-b"), "fix the till");
+
+    let (ok, out, err) = dreamer(&env, &["init", "--yes"]);
+    assert!(ok, "{err}");
+    assert!(out.contains("repos/shop  (2 sessions)") && !out.contains("t3-a"), "{out}");
+    let cfg = read(env.config.clone());
+    assert!(cfg.contains(&format!("\"{}\"", repo.display())) && !cfg.contains("worktrees/shop"), "{cfg}");
+    let (_, scan, _) = dreamer(&env, &["scan", "--json"]);
+    assert!(scan.contains("acac0001") && scan.contains("acac0002"), "{scan}");
 }
 
 #[test]

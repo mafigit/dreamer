@@ -16,7 +16,7 @@
   `dreams.<name>.remote` and `dreamer publish`. Never push `~/dreams` itself: it holds every
   dream. Published repos hold personal details; keep them private.
 - **Accounts:** `dreamer sources` lists the accounts found, with session counts and how many of
-  those are covered by a `.dreamer.toml`.
+  those are covered by a mark.
 - **Cost:** one LLM call per new or changed session (about 3 to 15 s with `claude -p` and
   Sonnet), plus one per touched topic per dream. Sessions active within `settle_minutes` wait.
 - **Bad dream:** `dreamer diff <dream>`, then `dreamer rollback <dream> ~1`. To redo one

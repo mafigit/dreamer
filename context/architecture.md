@@ -1,14 +1,15 @@
 # Architecture
 
 ```
-config.rs                  -> optional config (llm, redact, dreams.<name>.remote/exclude_sources);
-                              finds accounts: ~/.claude*/projects, ~/.codex*/sessions, env dirs
+config.rs                  -> optional config (llm, redact, dreams.<name>.folders/remote/
+                              exclude_sources); finds accounts: ~/.claude*/projects,
+                              ~/.codex*/sessions, env dirs; edits the file with toml_edit
 sources/{claude,codex}.rs  -> Session (turns: user/assistant/tool, cwd, times, tool inputs)
 sessions.rs                -> Meta per transcript, cached in index.json by size:mtime
 project.rs                 -> focus (most-touched subfolder of the cwd), Git repository and
                               worktree names, the session's folder and project
-local.rs                   -> nearest .dreamer.toml (dream, project, skip); gives every Meta its
-                              file and project on each run
+local.rs                   -> nearest mark: .dreamer.toml (dream, project, skip), else a config
+                              folder; gives every Meta its mark and project on each run
 condense.rs                -> compact transcript text (drops tool lines, then long answers,
                               then middle turns to fit MAX_TRANSCRIPT_CHARS)
 redact.rs                  -> named built-in filters (FILTERS) plus the user's patterns, compiled
@@ -26,7 +27,7 @@ dream.rs                   -> which sessions a dream takes; group learnings of n
 store.rs                   -> git add/commit/tag in dreams_dir; history, diff, rollback;
                               publish (replay a dream onto its own remote)
 init.rs                    -> the guided setup: groups accounts into sets, turns uncovered session
-                              folders into candidates, asks, then writes .dreamer.toml files,
+                              folders into candidates, asks, then writes dreams.<name>.folders,
                               exclude_sources and link blocks
 link.rs                    -> marked block in the accounts' global CLAUDE.md / AGENTS.md
 llm.rs                     -> runs the llm command with the prompt on stdin, timeout, JSON extraction
@@ -48,10 +49,10 @@ llm.rs                     -> runs the llm command with the prompt on stdin, tim
 
 ## What is cached and what is not
 
-The index caches what a transcript says (cwd, focus, title, times). The `.dreamer.toml` lookup and
+The index caches what a transcript says (cwd, focus, title, times). The mark lookup and
 the project name are done on every run against the file system, for index entries and for stored
 digests alike, so marking, unmarking or renaming takes effect at once and also applies to sessions
-whose transcripts are gone. Each digest also stores the file and project its session last had
+whose transcripts are gone. Each digest also stores the mark and project its session last had
 (`folder`, `meta.project`; refreshed whenever they change while the folder exists). When the
 session's folder is gone (`local::folder_gone`), those stored values are used instead.
 

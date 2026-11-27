@@ -1,11 +1,16 @@
 # Decisions
 
-## The folder decides: `.dreamer.toml` names the dream
+## The folder decides: a mark names the dream
 
-A session is read only when a `.dreamer.toml` is in its folder or above it, and that file names
-the dream (`dream = "work"`). Agents are started in a repository, so the repository is the natural
-place to say where its sessions belong, and "no file, no reading" is a privacy rule anyone can
-check.
+A session is read only when its folder or one above it is marked, and the mark names the dream.
+Agents are started in a repository, so the folder is the natural unit, and "no mark, no reading"
+is a privacy rule anyone can check (`dreamer mark`, `dreamer scan --all`).
+
+Marks live in the config (`dreams.<name>.folders`) since 2026-11-27. At first they were only
+`.dreamer.toml` files, but `init` then wrote one into every repository, each showing up as an
+untracked file, for a fact the config holds just as well. A `.dreamer.toml` stays for what the
+config cannot say (`skip`, `project`) and for a mark that should be committed; in the same folder
+it wins over the config, otherwise the nearest mark wins.
 
 An earlier design had scopes (work/private) assigned by rules, keyword regexes, per-account
 defaults and an LLM guess, plus profiles that filtered by scope, project, path, provider, category
@@ -18,7 +23,7 @@ reach a dream) and `skip`.
 
 Agents work more and more in worktrees, often kept by the tool outside the repository and removed
 after merging. Two gaps followed from looking everything up fresh: a worktree outside the marked
-folder was never read, and removing a folder made its sessions lose their `.dreamer.toml`, so the
+folder was never read, and removing a folder made its sessions lose their mark, so the
 next dream dropped what was learned there. Now a linked worktree with no file of its own uses its
 main checkout's (`project::main_repo` reads `.git` → `gitdir: <main>/.git/worktrees/...`, relative
 paths included), and each digest stores the file and project last seen; once the folder is gone
@@ -33,16 +38,16 @@ repository, which replaced configurable aliases. A session started above the rep
 as the subfolder its tools touched most, which replaced configurable workspace roots. Tunables
 without a real use case (concurrency, timeouts, categories) are constants in `config.rs`.
 
-## `dreamer init` suggests, the folder files still decide
+## `dreamer init` suggests, the marks still decide
 
 Setup by hand means knowing which folders matter and which account was used where; the machine
 already knows both. `init` reads the same session list as everything else and proposes: one dream
 per set of accounts (the login decides which accounts are one set; accounts without a login go by
 the suffix of their name. The plain `~/.claude` is named after its login's domain when there are
 other sets, never "work" or "personal": which account is for work is not something a folder name
-or an email can tell, and a first version that guessed got it backwards), one `.dreamer.toml` per folder or shared parent, the dream of the account used there
-most, and `exclude_sources` to keep the sets apart. It adds no routing of its own: its whole
-output is the files a user could have written. Folders are only grouped under a parent when all
+or an email can tell, and a first version that guessed got it backwards), one mark per folder or
+shared parent, the dream of the account used there most, and `exclude_sources` to keep the sets
+apart. It adds no routing of its own: its whole output is config a user could have written. Folders are only grouped under a parent when all
 of them would get the same dream; the home folder and `/tmp` are never suggested. When the input
 ends before the questions do, it stops; only `--yes` accepts suggestions unasked.
 

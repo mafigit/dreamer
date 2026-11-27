@@ -1,8 +1,8 @@
 //! `dreamer init`: an interactive setup that looks at what is on the machine (accounts, the
-//! folders agents worked in) and suggests the dreams and `.dreamer.toml` files to match.
+//! folders agents worked in) and suggests the dreams and the folders to mark for them in the config.
 
-use crate::config::{Config, home, valid_name};
-use crate::local::{self, Dreams, Local};
+use crate::config::{self, Config, home, valid_name};
+use crate::local;
 use crate::sessions::{self, Meta};
 use crate::{link, project};
 use anyhow::{Result, bail};
@@ -110,7 +110,7 @@ pub fn suggest_dreams(accounts: &[Acct], sets: &BTreeMap<String, String>) -> BTr
     names
 }
 
-/// One folder agents worked in (a repository, or a plain folder) that no `.dreamer.toml` covers.
+/// One folder agents worked in (a repository, or a plain folder) that no mark covers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Unit {
     pub dir: PathBuf,
@@ -119,7 +119,7 @@ pub struct Unit {
     pub by_group: BTreeMap<String, usize>,
 }
 
-/// A folder to put a `.dreamer.toml` in: one unit, or the parent of several.
+/// A folder to mark: one unit, or the parent of several.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Candidate {
     pub dir: PathBuf,
@@ -156,8 +156,8 @@ impl Candidate {
 }
 
 /// Fewer, better questions: folders that share a parent and an account group are offered as their
-/// parent (one file in `~/src` instead of one per repository), and what lies below such a folder
-/// is folded into it. The home folder is never a parent, because a file there covers everything.
+/// parent (`~/src` instead of each repository), and what lies below such a folder is folded into
+/// it. The home folder is never a parent, because a mark there covers everything.
 pub fn candidates(units: Vec<Unit>, home: &Path) -> Vec<Candidate> {
     let mut by_parent: BTreeMap<PathBuf, Vec<&Unit>> = BTreeMap::new();
     for u in &units {
@@ -194,14 +194,16 @@ pub fn candidates(units: Vec<Unit>, home: &Path) -> Vec<Candidate> {
     folded
 }
 
-/// The uncovered folders of the listed sessions, and how many sessions are in folders that are gone.
+/// The uncovered folders of the listed sessions (repositories, with worktrees counted as their main
+/// checkout), and how many sessions are in folders that are gone.
 pub fn units(listed: &[Meta], group_of: &dyn Fn(&str) -> String) -> (Vec<Unit>, usize) {
     let mut map: BTreeMap<PathBuf, Unit> = BTreeMap::new();
     let mut gone = 0;
     for m in listed.iter().filter(|m| m.local.is_none()) {
         let Some(cwd) = m.cwd.as_deref() else { continue };
         let dir = project::session_dir(cwd, m.focus.as_deref());
-        let dir = project::git_root(&dir).unwrap_or(dir);
+        // A linked worktree counts as its main checkout: marking that covers every worktree.
+        let dir = project::main_repo(&dir).or_else(|| project::git_root(&dir)).unwrap_or(dir);
         if !dir.is_dir() {
             gone += 1;
             continue;
@@ -283,42 +285,6 @@ fn counts(by_group: &BTreeMap<String, usize>, accounts_of: &BTreeMap<String, Vec
         .join(", ")
 }
 
-/// Add `[dreams.<name>] exclude_sources = [...]` to the config file. Existing files are only
-/// appended to, so comments and other settings stay.
-fn write_exclusions(cfg: &Config, path: &Path, wanted: &BTreeMap<String, Vec<String>>, io: &mut Io) -> Result<()> {
-    let mut text = std::fs::read_to_string(path).unwrap_or_default();
-    let fresh = text.is_empty();
-    if fresh {
-        text.push_str(
-            "# dreamer config. All keys and their defaults: config.example.toml in the dreamer repository.\n",
-        );
-    }
-    let mut added = false;
-    for (dream, exclude) in wanted {
-        if cfg.dream(dream).exclude_sources == *exclude {
-            continue;
-        }
-        let list = exclude.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(", ");
-        if cfg.dreams.contains_key(dream) {
-            io.say(&format!(
-                "  {} already has [dreams.{dream}]; add this line to it yourself:\n    exclude_sources = [{list}]",
-                tilde(path)
-            ));
-            continue;
-        }
-        text.push_str(&format!("\n[dreams.{dream}]\nexclude_sources = [{list}]\n"));
-        added = true;
-    }
-    if added {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(path, text)?;
-        io.say(&format!("  {} {}", if fresh { "wrote" } else { "updated" }, tilde(path)));
-    }
-    Ok(())
-}
-
 pub fn run(cfg: &Config, config_path: &Path, yes: bool, input: &mut dyn BufRead, out: &mut dyn Write) -> Result<()> {
     let io = &mut Io { input, out, yes };
     let listed = sessions::list(cfg)?;
@@ -371,15 +337,18 @@ pub fn run(cfg: &Config, config_path: &Path, yes: bool, input: &mut dyn BufRead,
     let dream_of = |group: &str| names.get(group).cloned().unwrap_or_else(|| fallback.clone());
 
     // 2. Folders.
-    io.say("\n2. Folders\n  dreamer only reads sessions from folders with a .dreamer.toml (in them or above them).");
+    io.say(&format!(
+        "\n2. Folders\n  dreamer only reads sessions from marked folders and the folders below them. The marks go\n  into {} (dreams.<name>.folders).",
+        tilde(config_path)
+    ));
     let marked: BTreeSet<String> = listed
         .iter()
         .filter_map(|m| m.local.as_ref())
-        .map(|l| l.file.clone())
-        .filter(|f| Path::new(f).is_file())
+        .filter(|l| Path::new(&l.file).exists())
+        .map(|l| l.origin(&home()))
         .collect();
-    for file in &marked {
-        io.say(&format!("  already marked: {}", tilde(Path::new(file))));
+    for origin in &marked {
+        io.say(&format!("  already marked: {origin}"));
     }
     let (found, gone) = units(&listed, &group_of);
     let (at_home, elsewhere): (Vec<Unit>, Vec<Unit>) = found.into_iter().partition(|u| u.dir == home_dir);
@@ -471,34 +440,29 @@ pub fn run(cfg: &Config, config_path: &Path, yes: bool, input: &mut dyn BufRead,
     // 4. Write.
     let step = if groups.len() > 1 { 4 } else { 3 };
     io.say(&format!("\n{step}. Plan"));
-    if marks.is_empty() && exclusions.is_empty() {
+    let mut edit = config::Edit::default();
+    for (dir, dream) in &marks {
+        edit.add.entry(dream.clone()).or_default().push(tilde(dir));
+    }
+    edit.exclude = exclusions.into_iter().filter(|(d, ex)| cfg.dream(d).exclude_sources != *ex).collect();
+    if edit.is_empty() {
         io.say("  Nothing to write. Mark a folder any time with: dreamer mark <dream>");
         return Ok(());
     }
     for (dir, dream) in &marks {
-        io.say(&format!("  write {}/{}   dream = \"{dream}\"", tilde(dir), local::FILE_NAME));
+        io.say(&format!("  mark {}   dreams.{dream}.folders", tilde(dir)));
     }
-    if !exclusions.is_empty() {
-        io.say(&format!(
-            "  write {}   exclude_sources for {}",
-            tilde(config_path),
-            exclusions.keys().cloned().collect::<Vec<_>>().join(", ")
-        ));
+    for (dream, ex) in &edit.exclude {
+        io.say(&format!("  keep {} out of {dream}   dreams.{dream}.exclude_sources", ex.join(", ")));
     }
-    if !io.confirm("  Write these files?", true)? {
+    if !io.confirm(&format!("  Write this to {}?", tilde(config_path)), true)? {
         io.say("  Nothing written.");
         return Ok(());
     }
-    for (dir, dream) in &marks {
-        let l = Local { dream: Some(Dreams::One(dream.clone())), ..Default::default() };
-        match local::write_file(dir, &l) {
-            Ok(path) => io.say(&format!("  wrote {}", tilde(&path))),
-            Err(e) => io.say(&format!("  skipped {}: {e:#}", tilde(dir))),
-        }
-    }
-    if !exclusions.is_empty() {
-        write_exclusions(cfg, config_path, &exclusions, io)?;
-    }
+    let fresh = !config_path.exists();
+    config::write_edit(config_path, &edit)?;
+    io.say(&format!("  {} {}", if fresh { "wrote" } else { "updated" }, tilde(config_path)));
+    let cfg = &Config::load(config_path)?;
 
     // 5. Point the agents at their dream.
     io.say(&format!("\n{}. Tell the agents", step + 1));

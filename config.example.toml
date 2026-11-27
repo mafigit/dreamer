@@ -1,8 +1,8 @@
 # dreamer config: ~/.config/dreamer/config.toml. The file is optional and so is every key.
 # The live lines below are the defaults; lines like `#key = ...` are examples.
 #
-# What goes into which dream is not decided here but by `.dreamer.toml` files in your folders
-# (`dreamer mark work`). Accounts in ~/.claude* and ~/.codex* are found automatically.
+# What goes into which dream: `folders` per dream below (`dreamer mark work` adds them), or a
+# `.dreamer.toml` in a folder. Accounts in ~/.claude* and ~/.codex* are found automatically.
 
 # The LLM: any command that reads a prompt on stdin and prints the answer.
 llm = ["claude", "-p", "--model", "claude-sonnet-5-5", "--tools", "", "--no-session-persistence", "--strict-mcp-config"]
@@ -25,9 +25,9 @@ settle_minutes = 30                      # sessions active in the last 30 minute
 #[sources]
 #claude-team = "/opt/claude-team"
 
-# Per-dream settings. A dream exists as soon as a .dreamer.toml names it; it needs an entry here
-# only for these:
+# Per-dream settings. A dream exists as soon as a folder is marked for it.
 #[dreams.work]
+#folders = ["~/src", "~/jobs"]           # sessions started in these folders or below
 #remote = "ssh://git@git.example.org/me/dreams-work.git"   # pushed here after every dream
 #branch = "main"
 #
