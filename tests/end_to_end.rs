@@ -1,0 +1,328 @@
+//! Runs the binary against made-up transcripts in a fake home directory, with a fake LLM.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn copy_dir(from: &Path, to: &Path, rewrite: &[(&str, &str)]) {
+    fs::create_dir_all(to).unwrap();
+    for e in fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let target = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &target, rewrite);
+        } else {
+            let mut text = fs::read_to_string(e.path()).unwrap();
+            for (a, b) in rewrite {
+                text = text.replace(a, b);
+            }
+            fs::write(target, text).unwrap();
+        }
+    }
+}
+
+struct Env {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    config: PathBuf,
+}
+
+/// A home directory with a Claude Code account (one session, started in `src`, working in
+/// `src/acme-app`) and a Codex account (one session in the home directory plus an auto-review
+/// subagent). `src` is marked for the dream `work`, the home directory for `private`.
+fn setup() -> Env {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let r = root.display().to_string();
+    // The fixtures use /src and /home/user; move both into the temp dir.
+    let rewrite = [
+        ("\"/src\"", format!("\"{r}/src\"")),
+        ("/src/acme-app", format!("{r}/src/acme-app")),
+        ("/home/user", format!("{r}/home")),
+    ];
+    let rewrite: Vec<(&str, &str)> = rewrite.iter().map(|(a, b)| (*a, b.as_str())).collect();
+    copy_dir(&repo.join("tests/fixtures/home"), &root.join("home"), &rewrite);
+    fs::create_dir_all(root.join("src/acme-app")).unwrap();
+    fs::write(root.join("src/.dreamer.toml"), "dream = \"work\"\n").unwrap();
+    fs::write(root.join("home/.dreamer.toml"), "dream = \"private\"\n").unwrap();
+    let config = root.join("config.toml");
+    let fake = repo.join("tests/fake-llm.sh");
+    fs::write(&config, format!("llm = [\"sh\", \"{}\"]\nsettle_minutes = 0\n", fake.display())).unwrap();
+    Env { _tmp: tmp, root, config }
+}
+
+fn dreamer(env: &Env, args: &[&str]) -> (bool, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_dreamer"))
+        .env("HOME", env.root.join("home"))
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .env_remove("DREAMER_CONFIG")
+        .arg("--config")
+        .arg(&env.config)
+        .args(args)
+        .output()
+        .unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into(), String::from_utf8_lossy(&out.stderr).into())
+}
+
+fn read(p: PathBuf) -> String {
+    fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+const CLAUDE_SESSION: &str = ".claude/projects/-src/aaaa1111-0000-0000-0000-000000000001.jsonl";
+
+/// A two-message Claude Code session started in `cwd`.
+fn transcript(env: &Env, id: &str, cwd: &Path, text: &str) {
+    let dir = env.root.join("home/.claude/projects/-repos");
+    fs::create_dir_all(&dir).unwrap();
+    let line = |role: &str, ts: &str, body: &str| {
+        format!(
+            "{{\"type\":\"{role}\",\"cwd\":\"{}\",\"timestamp\":\"2026-11-25T{ts}.000Z\",\"message\":{{\"role\":\"{role}\",\"content\":\"{body}\"}}}}\n",
+            cwd.display()
+        )
+    };
+    let body = line("user", "08:00:00", text) + &line("assistant", "08:01:00", "Done.");
+    fs::write(dir.join(format!("{id}.jsonl")), body).unwrap();
+}
+
+#[test]
+fn dream_update_and_rollback() {
+    let env = setup();
+    let dreams = env.root.join("home/dreams");
+
+    // Two sessions; the auto-review subagent is left out. The project comes from the folder the
+    // session worked in.
+    let (ok, out, err) = dreamer(&env, &["scan", "--json"]);
+    assert!(ok, "{err}");
+    assert_eq!(out.lines().count(), 2, "{out}");
+    assert!(out.contains("\"project\":\"acme-app\"") && out.contains("\"dreams\":[\"work\"]"), "{out}");
+
+    // First dream: each folder's sessions go to the dream its .dreamer.toml names.
+    let (ok, _, err) = dreamer(&env, &["dream"]);
+    assert!(ok, "{err}");
+    let work = read(dreams.join("work/AGENTS.md"));
+    assert!(work.contains("Run the linter before every commit"), "{work}");
+    assert!(work.contains("password=[REDACTED]"), "{work}");
+    assert!(!work.contains("supersecret1"));
+    assert!(work.contains("[acme-app](topics/acme-app.md)"), "{work}");
+    assert!(!work.contains("hardware"), "{work}");
+    let topic = read(dreams.join("work/topics/acme-app.md"));
+    assert!(topic.starts_with("---\ntopic: acme-app\nkind: project\nupdated: 2026-11-26\nsessions: 1\n"), "{topic}");
+    assert!(topic.contains("- [fact] Frames snap to the grid. [claude:aaaa1111 2026-11-26]"), "{topic}");
+    assert!(!topic.contains("```"));
+    let private = read(dreams.join("private/AGENTS.md"));
+    assert!(private.contains("[hardware](topics/hardware.md)"), "{private}");
+    assert!(!private.contains("acme-app"), "{private}");
+    assert!(read(dreams.join("private/sessions.md")).contains("Printer"));
+
+    // Nothing new: no new version.
+    let (ok, _, err) = dreamer(&env, &["dream", "work"]);
+    assert!(ok, "{err}");
+    assert!(err.contains("0 new"), "{err}");
+    let (_, hist, _) = dreamer(&env, &["history", "work"]);
+    assert_eq!(hist.lines().count(), 1, "{hist}");
+
+    // The session goes on: the next dream keeps the old learning and adds the new one.
+    let t = env.root.join("home").join(CLAUDE_SESSION);
+    let mut text = read(t.clone());
+    text.push_str(&format!(
+        "{{\"type\":\"user\",\"cwd\":\"{}\",\"timestamp\":\"2026-11-27T09:00:00.000Z\",\"message\":{{\"role\":\"user\",\"content\":\"one more thing: document it\"}}}}\n",
+        env.root.join("src").display()
+    ));
+    fs::write(&t, text).unwrap();
+    let (ok, _, err) = dreamer(&env, &["dream", "work"]);
+    assert!(ok, "{err}");
+    assert!(!err.contains("full rebuild"), "{err}");
+    let topic = read(dreams.join("work/topics/acme-app.md"));
+    assert!(topic.contains("Frames snap to the grid."), "{topic}");
+    assert!(topic.contains("Docs live in docs/guide.md. [claude:aaaa1111 2026-11-27]"), "{topic}");
+    let (_, hist, _) = dreamer(&env, &["history", "work"]);
+    assert_eq!(hist.lines().count(), 2, "{hist}");
+    let (ok, diff, _) = dreamer(&env, &["diff", "work", "--stat"]);
+    assert!(ok && diff.contains("acme-app.md"), "{diff}");
+
+    // Roll back to the first version.
+    let (ok, out, err) = dreamer(&env, &["rollback", "work", "~1"]);
+    assert!(ok, "{err}");
+    assert!(out.contains("restored"), "{out}");
+    assert!(!read(dreams.join("work/topics/acme-app.md")).contains("guide.md"));
+    let (_, hist, _) = dreamer(&env, &["history", "work"]);
+    assert!(hist.lines().next().unwrap().contains("rollback(work)"), "{hist}");
+
+    // The rollback also restored the old state, so the next dream redoes the newer session.
+    let (ok, _, err) = dreamer(&env, &["dream", "work", "--dry-run"]);
+    assert!(ok, "{err}");
+    assert!(err.contains("1 new"), "{err}");
+
+    // None of this touched the other dream.
+    assert_eq!(read(dreams.join("private/AGENTS.md")), private);
+}
+
+#[test]
+fn works_without_a_config_file() {
+    let mut env = setup();
+    env.config = env.root.join("no-such-config.toml");
+    let (ok, out, err) = dreamer(&env, &["sources"]);
+    assert!(ok, "{err}");
+    assert!(out.lines().any(|l| l.starts_with("claude ")) && out.lines().any(|l| l.starts_with("codex ")), "{out}");
+    let (ok, out, err) = dreamer(&env, &["scan", "--json"]);
+    assert!(ok, "{err}");
+    assert_eq!(out.lines().count(), 2, "{out}");
+}
+
+#[test]
+fn full_rebuild_keeps_knowledge_of_deleted_transcripts() {
+    let env = setup();
+    assert!(dreamer(&env, &["dream", "private"]).0);
+    fs::remove_dir_all(env.root.join("home/.codex")).unwrap();
+    let (ok, _, err) = dreamer(&env, &["dream", "private", "--full"]);
+    assert!(ok, "{err}");
+    assert!(read(env.root.join("home/dreams/private/topics/hardware.md")).contains("Power saving"));
+}
+
+#[test]
+fn failed_llm_writes_nothing() {
+    let env = setup();
+    fs::write(&env.config, "llm = [\"false\"]\nsettle_minutes = 0\n").unwrap();
+    let (ok, _, err) = dreamer(&env, &["dream", "work"]);
+    assert!(ok, "{err}"); // digest failures are reported, the sessions wait
+    assert!(err.contains("failed"), "{err}");
+    assert!(!env.root.join("home/dreams/work/AGENTS.md").exists());
+}
+
+#[test]
+fn a_second_account_is_found_and_can_be_excluded_and_dreams_publish() {
+    let env = setup();
+    // A second Claude subscription: its own config dir next to the first, found by its name.
+    let work_account = env.root.join("home/.claude-work/projects/-src");
+    fs::create_dir_all(&work_account).unwrap();
+    let session = read(env.root.join("home").join(CLAUDE_SESSION)).replace("Fix acme-app drag", "Client deploy");
+    fs::write(work_account.join("bbbb2222-0000-0000-0000-000000000002.jsonl"), session).unwrap();
+    // Sessions in src go into two dreams; `mine` leaves the work subscription out and is published.
+    fs::write(env.root.join("src/.dreamer.toml"), "dream = [\"work\", \"mine\"]\n").unwrap();
+    let bare = env.root.join("mine.git");
+    assert!(Command::new("git").args(["init", "-q", "--bare", "-b", "main"]).arg(&bare).status().unwrap().success());
+    let cfg = read(env.config.clone())
+        + &format!("\n[dreams.mine]\nexclude_sources = [\"claude-work\"]\nremote = \"{}\"\n", bare.display());
+    fs::write(&env.config, cfg).unwrap();
+
+    let (ok, out, err) = dreamer(&env, &["sources"]);
+    assert!(ok, "{err}");
+    let line = out.lines().find(|l| l.starts_with("claude-work")).unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(line.split_whitespace().take(4).collect::<Vec<_>>(), ["claude-work", "claude", "1", "1"], "{out}");
+
+    let (ok, out, _) = dreamer(&env, &["scan", "mine", "--json"]);
+    assert!(ok);
+    assert!(out.contains("aaaa1111") && !out.contains("bbbb2222"), "{out}");
+
+    let (ok, _, err) = dreamer(&env, &["dream"]);
+    assert!(ok, "{err}");
+    assert!(err.contains("mine: pushed 1 version(s)"), "{err}");
+    let dreams = env.root.join("home/dreams");
+    assert!(!read(dreams.join("mine/sessions.md")).contains("bbbb2222"));
+    assert!(read(dreams.join("work/sessions.md")).contains("claude:bbbb2222"));
+
+    // The remote holds only that dream, at the root.
+    let out = Command::new("git").arg("-C").arg(&bare).args(["ls-tree", "--name-only", "main"]).output().unwrap();
+    let files = String::from_utf8_lossy(&out.stdout);
+    assert!(files.lines().any(|l| l == "AGENTS.md") && !files.lines().any(|l| l == "work" || l == "mine"), "{files}");
+    let (ok, _, err) = dreamer(&env, &["publish", "mine"]);
+    assert!(ok && err.contains("up to date"), "{err}");
+}
+
+#[test]
+fn only_marked_folders_are_read() {
+    let env = setup();
+    let repos = env.root.join("repos");
+    for d in ["client/src", "secret", "plain"] {
+        fs::create_dir_all(repos.join(d)).unwrap();
+    }
+    transcript(&env, "cccc0001-0000-0000-0000-000000000001", &repos.join("client/src"), "client printer bug");
+    transcript(&env, "cccc0002-0000-0000-0000-000000000002", &repos.join("secret"), "NDA stuff");
+    transcript(&env, "cccc0003-0000-0000-0000-000000000003", &repos.join("plain"), "plain work");
+
+    let client = repos.join("client");
+    let (ok, out, err) = dreamer(&env, &["mark", "work", "--dir", client.to_str().unwrap()]);
+    assert!(ok, "{err}");
+    assert!(out.contains("wrote"), "{out}");
+    assert!(read(client.join(".dreamer.toml")).contains("dream = \"work\""));
+    assert!(dreamer(&env, &["mark", "--skip", "--dir", repos.join("secret").to_str().unwrap()]).0);
+    // The file in `client` also covers `client/src`.
+    let (_, shown, _) = dreamer(&env, &["mark", "--dir", repos.join("client/src").to_str().unwrap()]);
+    assert!(shown.contains("client/.dreamer.toml: dream work"), "{shown}");
+    let (_, shown, _) = dreamer(&env, &["mark", "--dir", repos.join("plain").to_str().unwrap()]);
+    assert!(shown.contains("never read"), "{shown}");
+
+    let (ok, out, err) = dreamer(&env, &["scan"]);
+    assert!(ok);
+    assert!(out.lines().any(|l| l.contains("claude:cccc0001") && l.contains(" work ")), "{out}");
+    assert!(!out.contains("cccc0002") && !out.contains("cccc0003"), "{out}");
+    assert!(err.contains("2 more session(s)"), "{err}");
+    let (_, all, _) = dreamer(&env, &["scan", "--all"]);
+    assert!(all.lines().any(|l| l.contains("cccc0003") && l.contains("(unmarked)")), "{all}");
+    assert!(all.lines().any(|l| l.contains("cccc0002") && l.contains("(skip)")), "{all}");
+
+    let (ok, _, err) = dreamer(&env, &["dream"]);
+    assert!(ok, "{err}");
+    let sessions = |d: &str| read(env.root.join(format!("home/dreams/{d}/sessions.md")));
+    // The folder decides: the client session is in work whatever it is about.
+    assert!(sessions("work").contains("cccc0001"));
+    assert!(!sessions("private").contains("cccc0001"));
+    // Skipped and unmarked: never sent to the LLM, in no dream.
+    let digests = env.root.join("home/.local/state/dreamer/digests/claude");
+    assert!(digests.join("cccc0001-0000-0000-0000-000000000001.json").exists());
+    for id in ["cccc0002-0000-0000-0000-000000000002", "cccc0003-0000-0000-0000-000000000003"] {
+        assert!(!digests.join(format!("{id}.json")).exists(), "{id}");
+        for d in ["work", "private"] {
+            assert!(!sessions(d).contains(&id[..8]), "{d} {id}");
+        }
+    }
+
+    // Taking a folder out later removes what was learned there.
+    fs::write(client.join(".dreamer.toml"), "skip = true\n").unwrap();
+    let (ok, _, err) = dreamer(&env, &["dream", "work"]);
+    assert!(ok, "{err}");
+    assert!(err.contains("full rebuild"), "{err}");
+    assert!(!sessions("work").contains("cccc0001"));
+
+    // A dream that no folder names any more is emptied.
+    fs::remove_file(env.root.join("home/.dreamer.toml")).unwrap();
+    let (ok, _, err) = dreamer(&env, &["dream"]);
+    assert!(ok, "{err}");
+    assert!(!env.root.join("home/dreams/private").exists(), "{err}");
+    let (_, hist, _) = dreamer(&env, &["history", "private"]);
+    assert!(hist.lines().next().unwrap().contains("no sessions left"), "{hist}");
+}
+
+#[test]
+fn dreams_ship_claude_md_and_link_points_agents_at_them() {
+    let env = setup();
+    assert!(dreamer(&env, &["dream", "work"]).0);
+    let work = env.root.join("home/dreams/work");
+    assert_eq!(read(work.join("CLAUDE.md")).lines().last(), Some("@AGENTS.md"));
+    assert!(read(work.join("AGENTS.md")).contains("## How to use this"));
+
+    // By default the block goes into every account's global instructions.
+    let (ok, out, err) = dreamer(&env, &["link", "work"]);
+    assert!(ok, "{err}");
+    assert_eq!(out.lines().filter(|l| l.starts_with("added")).count(), 2, "{out}");
+    let claude_md = read(env.root.join("home/.claude/CLAUDE.md"));
+    assert!(claude_md.contains("@~/dreams/work/AGENTS.md"), "{claude_md}");
+    let codex_md = read(env.root.join("home/.codex/AGENTS.md"));
+    assert!(codex_md.contains("read ~/dreams/work/AGENTS.md") && !codex_md.contains('@'), "{codex_md}");
+    assert!(dreamer(&env, &["link", "work", "--remove"]).0);
+    assert_eq!(read(env.root.join("home/.claude/CLAUDE.md")), "");
+
+    // Or into given files, keeping what is in them.
+    let mine = env.root.join("agent/CLAUDE.md");
+    fs::create_dir_all(mine.parent().unwrap()).unwrap();
+    fs::write(&mine, "# Mine\n\nKeep this.\n").unwrap();
+    let args = ["link", "work", "--file", mine.to_str().unwrap()];
+    assert!(dreamer(&env, &args).0);
+    assert!(read(mine.clone()).starts_with("# Mine\n\nKeep this.\n\n<!-- dreamer:work begin -->"));
+    let (_, again, _) = dreamer(&env, &args);
+    assert!(again.starts_with("unchanged"), "{again}");
+    assert!(dreamer(&env, &["link", "work", "--file", mine.to_str().unwrap(), "--remove"]).0);
+    assert_eq!(read(mine), "# Mine\n\nKeep this.\n");
+}

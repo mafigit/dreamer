@@ -1,0 +1,35 @@
+# dreamer config: ~/.config/dreamer/config.toml. The file is optional and so is every key.
+# The live lines below are the defaults; lines like `#key = ...` are examples.
+#
+# What goes into which dream is not decided here but by `.dreamer.toml` files in your folders
+# (`dreamer mark work`). Accounts in ~/.claude* and ~/.codex* are found automatically.
+
+# The LLM: any command that reads a prompt on stdin and prints the answer.
+llm = ["claude", "-p", "--model", "claude-sonnet-5-5", "--tools", "", "--no-session-persistence", "--strict-mcp-config"]
+#llm = ["codex", "exec", "--skip-git-repo-check", "-"]
+
+
+dreams_dir = "~/dreams"                  # Git repository, one folder per dream
+state_dir = "~/.local/state/dreamer"     # cache of LLM results
+settle_minutes = 30                      # sessions active in the last 30 minutes wait for the next run
+
+# What is removed before text goes to the LLM or into a dream. Built-in filters cover API keys
+# and tokens of common services, private keys, passwords, card numbers and IBANs; `dreamer filters`
+# lists them all with their names.
+#[redact]
+#off = ["jwt"]                           # switch built-in filters off (a name, "secrets", "personal" or "all")
+#on = ["email", "phone"]                 # switch optional ones on (also: "ip-address")
+#patterns = ['\bCUST-\d{6}\b']           # your own regexes
+
+# An account in a folder that is not ~/.claude* or ~/.codex* (name = config dir):
+#[sources]
+#claude-team = "/opt/claude-team"
+
+# Per-dream settings. A dream exists as soon as a .dreamer.toml names it; it needs an entry here
+# only for these:
+#[dreams.work]
+#remote = "ssh://git@git.example.org/me/dreams-work.git"   # pushed here after every dream
+#branch = "main"
+#
+#[dreams.private]
+#exclude_sources = ["claude-work"]       # never take sessions of this account

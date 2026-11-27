@@ -1,0 +1,25 @@
+[package]
+name = "dreamer"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Distills coding-agent transcripts of all providers into versioned Markdown memory"
+license = "Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/mafigit/dreamer"
+keywords = ["ai-agents", "claude-code", "codex", "memory", "llm"]
+categories = ["command-line-utilities", "development-tools"]
+publish = false
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+toml = "0.8"
+
+[dev-dependencies]
+tempfile = "3"

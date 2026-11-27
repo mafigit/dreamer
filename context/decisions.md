@@ -1,0 +1,108 @@
+# Decisions
+
+## The folder decides: `.dreamer.toml` names the dream
+
+A session is read only when a `.dreamer.toml` is in its folder or above it, and that file names
+the dream (`dream = "work"`). Agents are started in a repository, so the repository is the natural
+place to say where its sessions belong, and "no file, no reading" is a privacy rule anyone can
+check.
+
+An earlier design had scopes (work/private) assigned by rules, keyword regexes, per-account
+defaults and an LLM guess, plus profiles that filtered by scope, project, path, provider, category
+and age. It worked but nobody could predict it without reading a guide, and the LLM guess was
+wrong often enough to need the rules anyway. All of it was removed on 2026-11-27 in favour of the
+one rule above. What survived from it: `exclude_sources` per dream (an account that must never
+reach a dream) and `skip`.
+
+## Zero configuration
+
+The config file is optional. Accounts are found by convention (`~/.claude*/projects`,
+`~/.codex*/sessions`, `$CLAUDE_CONFIG_DIR`, `$CODEX_HOME`) and named after their folder. Projects
+are named after the Git repository a session ran in; a linked worktree resolves to its main
+repository, which replaced configurable aliases. A session started above the repositories counts
+as the subfolder its tools touched most, which replaced configurable workspace roots. Tunables
+without a real use case (concurrency, timeouts, categories) are constants in `config.rs`.
+
+## Rust, no async
+
+A single static binary that is easy to install next to any agent. The work is a handful of
+subprocess calls in parallel, so a small thread pool (`pool.rs`) is enough; no tokio.
+
+## AGENTS.md as the entry point, topic files on demand
+
+Most agents read `AGENTS.md` natively (Codex, Cursor, Gemini CLI); Claude Code reads `CLAUDE.md`,
+so each dream has one that imports `@AGENTS.md`. The entry file stays short: how to use the
+memory, the user's working preferences inlined (they apply to every task), and a topic table with
+one-line summaries. Details live in `topics/<name>.md`, which an agent opens only for the project
+at hand, so the always-loaded part stays small.
+
+## Every bullet cites its sessions
+
+`[provider:id8 date]` after each bullet lets an agent judge freshness and lets a human check a
+claim against `sessions.md` and the transcript. Topic files carry YAML front matter (topic, kind,
+updated, sessions) for tools.
+
+## Versioning with Git tags, rollback as a new commit
+
+Each version of a dream is one commit plus a tag `<dream>/<time>`. Rollback restores the dream's
+folder from the tag and commits it, so history is never rewritten and a rollback can itself be
+undone. Tags sort by name, which is the time.
+
+## Digests are the durable store
+
+Claude Code deletes old transcripts. Digests in the state dir keep their session metadata, so
+rebuilds still see sessions whose transcripts are gone. Each digest stores the prompt version it
+was made with and is redone when `PROMPT_VERSION` is newer.
+
+## The "user" topic is about working style only
+
+Learnings go to `user` only when they are about how the user wants agents to work or who the user
+is. Product and hobby preferences go to their project or category (an early run put shopping
+preferences into `AGENTS.md`). Sessions without a project file their learnings under the
+session's category, never under a "general" topic.
+
+## Redaction: named built-in filters, each switchable
+
+Transcripts are full of credentials, so removing them cannot depend on the user writing regexes.
+`redact.rs` ships filters in three styles, following what secret scanners do: vendor token
+formats with fixed prefixes (taken from gitleaks' default rules; precise, so always worth having),
+keyword-based ones for generic secrets (`password=...`, auth headers; these over-match on purpose
+and skip only obvious non-secrets), and checksum-confirmed numbers (cards with Luhn, IBANs with
+mod 97, as Presidio does) so ids and timestamps survive. Entropy thresholds, which gitleaks and
+detect-secrets use to cut noise, were left out: a weak password has low entropy and is exactly
+what must go. Live verification (TruffleHog) is out of the question, it would send the secret
+somewhere. Filters have names and groups so one noisy filter can be switched off without losing
+the rest; email, phone and IP filters are off by default because memory is often more useful with
+them. Built-in patterns are compiled ASCII-only where possible: Unicode `\w` made start-up 30
+times slower.
+
+## The LLM is a command, not an API client
+
+`llm` reads the prompt on stdin. That keeps dreamer provider-agnostic, uses the CLI login the
+user already has, and makes tests trivial (`tests/fake-llm.sh`). The default runs `claude -p`
+with Sonnet, `--tools ""`, `--no-session-persistence` and `--strict-mcp-config`, in
+`<state_dir>/llm`; sessions from there are never read back.
+
+## Distribution: one Git remote per dream
+
+Dreams exist to keep things apart, so distribution must too: one repository with all dreams would
+put private memory on every work machine. `dreamer publish` replays the dream's commits onto a
+separate history whose root is the dream folder (`git commit-tree`, no subtree dependency), tags
+them, and pushes to `dreams.<name>.remote`. A `Dream-Commit:` trailer in each published commit
+records its source, and `refs/dreamer/published/<dream>` marks the last one, so publishing is
+incremental. Consumers only need `git clone` and `git pull`.
+
+## `dreamer link` wires agents up
+
+Agents only find a dream when their global instructions mention it. `dreamer link` writes a block
+between `<!-- dreamer:<dream> begin/end -->` markers into `<claude config dir>/CLAUDE.md` (an `@`
+import, always in context) and `<codex home>/AGENTS.md` (a "read this first" note; Codex has no
+imports), per account so each subscription gets only the dreams meant for it. The block is
+replaced in place on re-runs and removable.
+
+## Public release
+
+Apache-2.0, SECURITY.md through GitHub private vulnerability reporting, CI on Linux and macOS
+plus a build on the minimum Rust version (1.85), workflow actions pinned to commit hashes with
+`permissions: {}` (checked with actionlint and zizmor), Renovate with digest pinning and a 7-day
+minimum release age, `#![forbid(unsafe_code)]`. Fixtures are made up and use neutral names.

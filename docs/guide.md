@@ -1,0 +1,121 @@
+# How dreamer works
+
+```
+ agent sessions          only folders covered by     one LLM call per      merged per dream       git commit + tag,
+ (Claude Code, Codex) -> a .dreamer.toml are read -> session: a digest  -> and topic           -> publish, link
+```
+
+## 1. Which sessions are read
+
+A session is read when a `.dreamer.toml` is in its folder or in any folder above it. The nearest
+file wins; files are not merged. Everything else is never digested and never sent to the LLM.
+`dreamer scan --all` lists those sessions as `(unmarked)`.
+
+A session's folder is the agent's working directory. One exception: a session started outside a
+Git repository whose tools mostly worked in one subfolder counts as that subfolder. So an agent
+started in `~/src` that worked in `~/src/app` uses `~/src/app/.dreamer.toml` if there is one, and
+`~/src/.dreamer.toml` otherwise.
+
+Also left out: dreamer's own LLM runs, sessions without a user message, subagent sessions, and
+sessions written to in the last `settle_minutes` (they are still running; the next run takes them).
+
+## 2. Which dream a session goes into
+
+The `.dreamer.toml` says so:
+
+```toml
+dream = "work"                 # one dream
+dream = ["work", "everything"] # or several
+```
+
+Without a `dream` line the session goes into the dream named `default`. `skip = true` leaves the
+folder out. A dream exists as soon as a file names it; names use letters, digits, `-` and `_`.
+
+The only other thing that decides membership is `exclude_sources` in the config: a dream never
+takes sessions of the accounts listed there.
+
+There are no rules, keywords or guesses. To change where a folder's sessions go, change its file.
+
+## 3. Project names
+
+Learnings are filed per project. The project of a session is, in this order:
+
+1. `project` in its `.dreamer.toml`;
+2. the name of the Git repository it ran in (a linked worktree has the name of its main
+   repository, so all worktrees are one project);
+3. outside a repository: the first folder below the one that holds the `.dreamer.toml`;
+4. otherwise none, and its learnings go under a category (`software`, `household`, `health`, ...).
+
+## 4. Accounts
+
+Each agent account keeps its transcripts in its own config folder. dreamer finds every
+`~/.claude*` folder with `projects/` and every `~/.codex*` folder with `sessions/`, plus
+`$CLAUDE_CONFIG_DIR` and `$CODEX_HOME`, and names each after its folder: `~/.claude-work` is
+`claude-work`. Other locations go under `[sources]` in the config. `dreamer sources` lists them
+with their session counts and, for Claude Code, the login.
+
+## 5. Digests
+
+For each new or changed session dreamer condenses the transcript (messages and one line per tool
+call), removes secrets, and asks the LLM for a digest: title, summary, category, and learnings.
+Each learning has a topic (`user`, a project or a category), a kind (preference, decision, fact,
+procedure, gotcha, open thread) and one or two sentences. Trivial sessions are skipped.
+
+Digests are cached in `state_dir` and outlive the transcripts, so knowledge survives Claude
+Code's transcript cleanup. The LLM is the `llm` command: prompt on stdin, answer on stdout.
+
+## 6. What is removed
+
+Before a transcript goes to the LLM, and again before anything is written to a dream, text runs
+through the filters that `dreamer filters` lists. A match becomes `[REDACTED]`; what is around it
+stays (`password=[REDACTED]`).
+
+- **Service tokens** are found by their documented format (`ghp_...`, `sk-ant-...`, `AKIA...`),
+  so they rarely hit anything else.
+- **Generic secrets**: JWTs, `Authorization` headers, passwords in URLs and `curl -u`, and values
+  assigned to names like `password`, `secret`, `token` or `api_key`. Values that are clearly not
+  secrets are kept: placeholders, type names, variable references such as `${TOKEN}` or
+  `os.environ[...]`, function calls. This one errs on the side of removing too much; it also
+  takes the names of Kubernetes secrets, for example.
+- **Card numbers and IBANs** only when their checksum is valid, so timestamps and ids stay.
+- **Off by default**: `email`, `phone`, `ip-address`.
+
+```toml
+[redact]
+off = ["assignment"]         # a filter name, a group ("secrets", "personal") or "all"
+on = ["email"]
+patterns = ['\bCUST-\d{6}\b'] # your own; the whole match is removed
+```
+
+`echo "some text" | dreamer filters --test` prints the text as the LLM would get it.
+
+## 7. Dreams and versions
+
+`dreamer dream` then merges the learnings of new sessions into each topic's file (newer wins,
+duplicates merged, finished open threads dropped), writes `AGENTS.md`, `CLAUDE.md`, `sessions.md`
+and `manifest.json`, commits the dream's folder and tags it `<dream>/<time>`.
+
+Runs only add. A dream is rebuilt from all its digests when you pass `--full`, when it lost a
+session (a folder was skipped, unmarked or moved to another dream; an account was excluded) or
+when a project was renamed. A dream left without sessions is emptied as a new version. If a topic
+fails, nothing is written.
+
+```sh
+dreamer history work        # versions
+dreamer diff work           # what the last version changed
+dreamer rollback work ~1    # restore the version before, as a new version
+```
+
+A rollback also restores the dream's state, so the next run applies the sessions since then again.
+
+## 8. Getting the memory to agents
+
+`dreamer link work` adds a marked block to each account's global instructions:
+`<claude dir>/CLAUDE.md` imports the dream's `AGENTS.md` (in context in every session), and
+`<codex home>/AGENTS.md` tells Codex to read it first. `--source` limits it to one account,
+`--file` targets another agent's instructions file, `--remove` takes the block out. Link private
+memory only into accounts that should see it.
+
+For other machines, set `dreams.<name>.remote`: every version is pushed there with the dream's
+folder as the repository root, one commit and tag per version. Clone it, pull regularly, and run
+`dreamer link <folder>` once.

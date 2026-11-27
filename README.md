@@ -1,0 +1,143 @@
+# dreamer
+
+Reads the transcripts of your coding agents (Claude Code, Codex), distills what they learned, and
+writes it as versioned Markdown memory that any agent can read. It works like Claude Code's
+memory, but for every provider and for all sessions at once.
+
+You decide per folder what goes where: a `.dreamer.toml` in a folder says which memory (a
+"dream") the sessions started there belong to. Sessions from folders without one are never read
+and never sent to the LLM. There is nothing else to configure.
+
+Status: early (0.1). The file formats may still change.
+
+## Quick start
+
+Needs Rust 1.85 or newer with a C linker, `git`, and an LLM CLI that reads a prompt on stdin
+(the default is [Claude Code](https://docs.claude.com/en/docs/claude-code)'s `claude -p`).
+
+```sh
+git clone https://github.com/mafigit/dreamer && cd dreamer
+cargo install --path .
+
+cd ~/src/client-app && dreamer mark work       # sessions from here go into the dream "work"
+cd ~/src/dotfiles   && dreamer mark private
+dreamer dream                                  # digest new sessions, write ~/dreams/<dream>/
+dreamer link work                              # tell Claude Code and Codex to read it
+```
+
+Run `dreamer dream` again whenever you like (cron, a systemd timer); runs with nothing new do
+nothing.
+
+## .dreamer.toml
+
+```toml
+dream = "work"           # or several: ["work", "everything"]. Without it: the dream "default"
+project = "client-app"   # optional: project name, instead of the repository's name
+skip = true              # optional: never read sessions from here (e.g. under an NDA)
+```
+
+- The file covers its folder and every folder below it; the nearest file wins. One file in
+  `~/src` covers all your repositories; a repository can still have its own.
+- If you start an agent above your repositories (say in `~/src`) and it works in `~/src/app`,
+  the session counts as `~/src/app`.
+- Commit the file with a repository and it holds on every machine and in every worktree.
+- `dreamer mark` without arguments shows which file applies in the current folder.
+
+## What a dream looks like
+
+```
+~/dreams/                         git repo, one commit + tag <dream>/<YYYYMMDD-HHMMSS> per version
+  work/
+    AGENTS.md                     entry point: how to use it, "About the user", topic table
+    CLAUDE.md                     @AGENTS.md, for Claude Code
+    topics/user.md                how you want agents to work (also inlined in AGENTS.md)
+    topics/<project>.md           one per project: Summary, Preferences, Decisions, Facts,
+    topics/<category>.md          Procedures, Gotchas, Open threads; every bullet cites its sessions
+    sessions.md                   every session: date, ref, project, summary, transcript path
+    manifest.json                 state for the next run
+```
+
+Projects are named after the Git repository a session ran in. Every bullet ends with its sources,
+like `[claude:a1b2c3d4 2026-01-15]`, so an agent can judge how fresh it is.
+
+## Commands
+
+```sh
+dreamer mark work                 # mark the current folder (--dir, --project, --skip)
+dreamer scan                      # sessions that will be read, with dream and project
+dreamer scan --all                # also the ones no .dreamer.toml covers
+dreamer dream                     # update all dreams; or: dreamer dream work
+dreamer dream --dry-run           # what would change, no LLM calls
+dreamer dream work --full         # rebuild from all digests
+dreamer history work              # versions
+dreamer diff work                 # what the last version changed (or: diff work ~2, diff work <tag>)
+dreamer rollback work ~1          # restore the version before, as a new version
+dreamer link work                 # point agents at a dream (--source, --file, --remove)
+dreamer publish                   # push dreams to their Git remotes
+dreamer sources                   # the accounts dreamer found
+dreamer filters                   # what is removed before anything reaches the LLM
+```
+
+## Optional config
+
+`~/.config/dreamer/config.toml` is optional. All keys, with their defaults, are in
+[config.example.toml](config.example.toml):
+
+```toml
+llm = ["codex", "exec", "--skip-git-repo-check", "-"]   # another LLM command
+
+[redact]
+off = ["jwt"]                                           # switch a built-in filter off
+on = ["email", "phone"]                                 # switch an optional one on
+patterns = ['\bCUST-\d{6}\b']                           # your own
+
+[dreams.work]
+remote = "ssh://git@git.example.org/me/dreams-work.git" # push this dream here after every run
+
+[dreams.private]
+exclude_sources = ["claude-work"]                       # never take sessions of this account
+```
+
+**Several subscriptions on one machine.** Accounts are found automatically: every `~/.claude*`
+folder with `projects/` and every `~/.codex*` folder with `sessions/`, named after the folder
+(`~/.claude-work` is `claude-work`). `dreamer sources` lists them; `exclude_sources` keeps one
+out of a dream.
+
+**Other machines.** Give a dream a `remote` and every version is pushed there, with the dream
+folder as the repository root (one repository per dream, so a work machine never gets private
+memory). There, dreamer is only needed for `link`:
+
+```sh
+git clone ssh://git@git.example.org/me/dreams-work.git ~/.dreams/work
+git -C ~/.dreams/work pull -q --ff-only        # e.g. hourly from cron
+dreamer link ~/.dreams/work
+```
+
+## Privacy
+
+- Folders without a `.dreamer.toml` (in them or above them) and folders with `skip` are never read.
+- Secrets are removed before a transcript goes to the LLM and before anything is written. Built-in
+  filters cover the tokens of about 50 services (GitHub, AWS, OpenAI, Anthropic, Slack, Stripe,
+  ...), private keys, JWTs, auth headers, passwords in URLs and in `password=...` assignments,
+  and card numbers and IBANs with a valid checksum. Filters for email addresses, phone numbers
+  and IP addresses are off until you switch them on. `dreamer filters` lists them all;
+  `echo "text" | dreamer filters --test` shows what the LLM would get. Every filter can be
+  switched off under `[redact]`, and you can add your own patterns.
+- Transcripts go to the `llm` command and nowhere else. With the default, that is your Claude
+  account.
+
+More detail on each step: [docs/guide.md](docs/guide.md).
+
+## Contributing
+
+```sh
+cargo test        # unit tests + end-to-end tests with a fake LLM (tests/fake-llm.sh)
+cargo clippy --all-targets -- -D warnings && cargo fmt --check
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Design and decisions: [context/](context/README.md).
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE).

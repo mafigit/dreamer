@@ -1,0 +1,57 @@
+# Architecture
+
+```
+config.rs                  -> optional config (llm, redact, dreams.<name>.remote/exclude_sources);
+                              finds accounts: ~/.claude*/projects, ~/.codex*/sessions, env dirs
+sources/{claude,codex}.rs  -> Session (turns: user/assistant/tool, cwd, times, tool inputs)
+sessions.rs                -> Meta per transcript, cached in index.json by size:mtime
+project.rs                 -> focus (most-touched subfolder of the cwd), Git repository and
+                              worktree names, the session's folder and project
+local.rs                   -> nearest .dreamer.toml (dream, project, skip); gives every Meta its
+                              file and project on each run
+condense.rs                -> compact transcript text (drops tool lines, then long answers,
+                              then middle turns to fit MAX_TRANSCRIPT_CHARS)
+redact.rs                  -> named built-in filters (FILTERS) plus the user's patterns, compiled
+                              once per run into a Redactor; applied to what goes to the LLM and
+                              to what comes back
+digest.rs                  -> prompts/digest.md -> Digest {title, summary, category, skip,
+                              learnings[{topic, kind, text}]}, stored per session
+dream.rs                   -> which sessions a dream takes; group learnings of new sessions by
+                              topic, prompts/consolidate.md per topic (chunks of 30k chars folded
+                              in order); render.rs writes AGENTS.md, CLAUDE.md, topics/*.md,
+                              sessions.md, manifest.json
+store.rs                   -> git add/commit/tag in dreams_dir; history, diff, rollback;
+                              publish (replay a dream onto its own remote)
+link.rs                    -> marked block in the accounts' global CLAUDE.md / AGENTS.md
+llm.rs                     -> runs the llm command with the prompt on stdin, timeout, JSON extraction
+```
+
+## Transcript formats
+
+- **Claude Code** (`<config dir>/projects/<encoded cwd>/<id>.jsonl`): records with `type` user or
+  assistant carry `message.content` (string or blocks). User text blocks are cleaned of
+  `<system-reminder>`, command wrappers and harness notes; `tool_result` blocks are ignored;
+  `isMeta`, `isCompactSummary` and (in main files) `isSidechain` records are skipped. Titles from
+  `agent-name` or `custom-title`. Subagents live in `<id>/subagents/` and are not read.
+- **Codex** (`<codex home>/sessions/YYYY/MM/DD/rollout-*.jsonl`): `session_meta` has id and cwd;
+  messages come from `event_msg` `item_completed` items (`UserMessage`, `AgentMessage`,
+  `CommandExecution`, `McpToolCall`), older files from `user_message`/`agent_message` events or
+  `response_item` messages. Assistant `response_item`s are often encrypted, so items are preferred.
+  `parent_thread_id` or `turn_trigger: guardian_review` marks a subagent (auto-review). Titles
+  from `session_index.jsonl`.
+
+## What is cached and what is not
+
+The index caches what a transcript says (cwd, focus, title, times). The `.dreamer.toml` lookup and
+the project name are done on every run against the file system, for index entries and for stored
+digests alike, so marking, unmarking or renaming takes effect at once and also applies to sessions
+whose transcripts are gone.
+
+## Incremental dreams
+
+`manifest.json` maps session key -> digest hash and project. A dream takes the sessions whose
+hash is new or changed and merges their learnings into the topic files they touch; other topics
+stay as they are. It is rebuilt from all digests instead when a session in the manifest is no
+longer in the dream or changed its project, when the digest prompt version changed, or with
+`--full`. After a rollback the manifest is the old one, so the next dream re-applies the sessions
+since then.
