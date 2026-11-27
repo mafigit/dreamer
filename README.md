@@ -23,6 +23,7 @@ With [Homebrew](https://brew.sh) on macOS or Linux (builds from source, a few se
 
 ```sh
 brew tap mafigit/dreamer https://github.com/mafigit/dreamer
+brew trust mafigit/dreamer        # Homebrew 4.6 and newer ask this for taps that are not official
 brew install dreamer
 ```
 
