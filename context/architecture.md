@@ -51,7 +51,9 @@ llm.rs                     -> runs the llm command with the prompt on stdin, tim
 The index caches what a transcript says (cwd, focus, title, times). The `.dreamer.toml` lookup and
 the project name are done on every run against the file system, for index entries and for stored
 digests alike, so marking, unmarking or renaming takes effect at once and also applies to sessions
-whose transcripts are gone.
+whose transcripts are gone. Each digest also stores the file and project its session last had
+(`folder`, `meta.project`; refreshed whenever they change while the folder exists). When the
+session's folder is gone (`local::folder_gone`), those stored values are used instead.
 
 ## Incremental dreams
 

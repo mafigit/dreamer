@@ -37,7 +37,7 @@ Or download an archive from the [releases](https://github.com/mafigit/dreamer/re
 and macOS, x86_64 and arm64), or build from source with Rust 1.85 or newer:
 
 ```sh
-cargo install --git https://github.com/mafigit/dreamer --tag v0.3.0
+cargo install --git https://github.com/mafigit/dreamer --tag v0.3.1
 ```
 
 dreamer needs `git` and an LLM CLI that reads a prompt on stdin; the default is
@@ -81,6 +81,12 @@ skip = true              # optional: never read sessions from here (e.g. under a
 - If you start an agent above your repositories (say in `~/src`) and it works in `~/src/app`,
   the session counts as `~/src/app`.
 - Commit the file with a repository and it holds on every machine and in every worktree.
+  Uncommitted, it still covers the repository's worktrees, also ones an agent tool keeps in a
+  folder of its own.
+- Any number of sessions can run in one repository at once; each is read on its own. Sessions
+  still being written to wait for the next run.
+- When a folder is removed (a merged worktree, a deleted scratch folder), its sessions keep the
+  dream and project they last had there. Nothing learned in a worktree is lost with it.
 - `dreamer mark` without arguments shows which file applies in the current folder.
 
 ## What a dream looks like

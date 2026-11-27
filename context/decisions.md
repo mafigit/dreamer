@@ -14,6 +14,16 @@ wrong often enough to need the rules anyway. All of it was removed on 2026-11-27
 one rule above. What survived from it: `exclude_sources` per dream (an account that must never
 reach a dream) and `skip`.
 
+## Worktrees: fall back to the main checkout, remember removed folders
+
+Agents work more and more in worktrees, often kept by the tool outside the repository and removed
+after merging. Two gaps followed from looking everything up fresh: a worktree outside the marked
+folder was never read, and removing a folder made its sessions lose their `.dreamer.toml`, so the
+next dream dropped what was learned there. Now a linked worktree with no file of its own uses its
+main checkout's (`project::main_repo` reads `.git` → `gitdir: <main>/.git/worktrees/...`, relative
+paths included), and each digest stores the file and project last seen; once the folder is gone
+those count. The live file still wins while the folder exists, so changing it keeps working.
+
 ## Zero configuration
 
 The config file is optional. Accounts are found by convention (`~/.claude*/projects`,

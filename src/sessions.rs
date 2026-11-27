@@ -193,6 +193,15 @@ pub fn list(cfg: &Config) -> Result<Vec<Meta>> {
     let mut out: Vec<Meta> = files.into_values().filter(|m| !own(m) && m.user_turns > 0 && !m.is_subagent).collect();
     for m in &mut out {
         finder.apply(m);
+        // A session whose folder is gone keeps what its digest remembers.
+        if crate::local::folder_gone(m) {
+            if let Some(r) = crate::digest::read(cfg, m) {
+                if let Some(f) = &r.folder {
+                    m.local = Some(f.local());
+                    m.project = r.meta.project.clone();
+                }
+            }
+        }
     }
     out.sort_by(|a, b| b.ended_at.cmp(&a.ended_at));
     Ok(out)

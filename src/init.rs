@@ -372,7 +372,12 @@ pub fn run(cfg: &Config, config_path: &Path, yes: bool, input: &mut dyn BufRead,
 
     // 2. Folders.
     io.say("\n2. Folders\n  dreamer only reads sessions from folders with a .dreamer.toml (in them or above them).");
-    let marked: BTreeSet<String> = listed.iter().filter_map(|m| m.local.as_ref()).map(|l| l.file.clone()).collect();
+    let marked: BTreeSet<String> = listed
+        .iter()
+        .filter_map(|m| m.local.as_ref())
+        .map(|l| l.file.clone())
+        .filter(|f| Path::new(f).is_file())
+        .collect();
     for file in &marked {
         io.say(&format!("  already marked: {}", tilde(Path::new(file))));
     }

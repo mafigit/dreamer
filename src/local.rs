@@ -100,6 +100,13 @@ impl Finder {
         start.ancestors().find_map(|d| self.in_dir(d))
     }
 
+    /// The file that applies to `dir`: the nearest one at or above it, else, in a linked worktree,
+    /// the one that applies to its main checkout. So a worktree that an agent tool keeps somewhere
+    /// else is covered by the repository's file even when that file is not committed.
+    pub fn for_dir(&mut self, dir: &Path) -> Option<Local> {
+        self.nearest(dir).or_else(|| project::main_repo(dir).and_then(|main| self.nearest(&main)))
+    }
+
     /// Give a session its `.dreamer.toml` and its project name. Both are looked up on every run,
     /// so a new or changed file takes effect at once.
     pub fn apply(&mut self, m: &mut Meta) {
@@ -109,13 +116,24 @@ impl Finder {
             return;
         };
         let dir = project::session_dir(&cwd, m.focus.as_deref());
-        m.local = self.nearest(&dir);
+        m.local = self.for_dir(&dir);
         m.project = match &m.local {
             Some(Local { project: Some(p), .. }) => p.clone(),
             Some(l) => project::name(&dir, Some(l.dir())),
             None => project::name(&dir, None),
         };
     }
+}
+
+/// The session's folder no longer exists (e.g. a removed worktree), so its `.dreamer.toml` and
+/// project can no longer be looked up.
+pub fn folder_gone(m: &Meta) -> bool {
+    let Some(cwd) = m.cwd.as_deref().map(Path::new) else { return false };
+    if !cwd.is_dir() {
+        return true;
+    }
+    // A session started above the repositories counts as the subfolder it worked in.
+    project::git_root(cwd).is_none() && m.focus.as_deref().is_some_and(|f| !cwd.join(f).is_dir())
 }
 
 #[cfg(test)]
@@ -183,5 +201,39 @@ mod tests {
         let mut uncovered = meta(&root.join("elsewhere"), None);
         f.apply(&mut uncovered);
         assert!(uncovered.local.is_none());
+    }
+
+    #[test]
+    fn a_worktree_elsewhere_uses_its_main_checkouts_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("src/app/.git/worktrees/wt")).unwrap();
+        std::fs::create_dir_all(root.join("agent-worktrees/app-fix/src")).unwrap();
+        std::fs::write(root.join("src/app/.dreamer.toml"), "dream = \"work\"\n").unwrap();
+        let wt = root.join("agent-worktrees/app-fix");
+        std::fs::write(wt.join(".git"), format!("gitdir: {}/src/app/.git/worktrees/wt\n", root.display())).unwrap();
+
+        let mut m = meta(&wt.join("src"), None);
+        Finder::default().apply(&mut m);
+        assert_eq!(m.local.as_ref().map(Local::dreams), Some(vec!["work".to_string()]));
+        assert_eq!(m.project, "app");
+
+        // A file of its own, or one above it, still wins.
+        std::fs::write(wt.join(".dreamer.toml"), "skip = true\n").unwrap();
+        let mut m = meta(&wt.join("src"), None);
+        Finder::default().apply(&mut m);
+        assert!(m.local.unwrap().skip);
+    }
+
+    #[test]
+    fn gone_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("src/app")).unwrap();
+        assert!(!folder_gone(&meta(&root.join("src/app"), None)));
+        assert!(folder_gone(&meta(&root.join("src/removed"), None)));
+        assert!(folder_gone(&meta(&root.join("src"), Some("removed"))), "its focus is gone");
+        assert!(!folder_gone(&meta(&root.join("src"), Some("app"))));
+        assert!(!folder_gone(&Meta::default()), "no folder recorded: nothing to look up anyway");
     }
 }

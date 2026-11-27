@@ -512,3 +512,61 @@ fn entries_that_do_not_fit_move_to_the_archive_word_for_word() {
     assert_eq!(knowledge.lines().filter(|l| l.starts_with("- ")).count(), 40, "{main}");
     assert!(main.contains("## Archive\n\n7 older entries"), "{main}");
 }
+
+#[test]
+fn a_worktree_kept_elsewhere_uses_the_repository_file_and_survives_its_removal() {
+    let env = setup();
+    let repo = env.root.join("repos/shop");
+    fs::create_dir_all(repo.join(".git/worktrees/fix")).unwrap();
+    fs::write(repo.join(".dreamer.toml"), "dream = \"shop\"\n").unwrap();
+    // An agent tool keeps its worktrees in a folder of its own, where no .dreamer.toml is.
+    let wt = env.root.join("agent-worktrees/shop-fix");
+    fs::create_dir_all(&wt).unwrap();
+    fs::write(wt.join(".git"), format!("gitdir: {}/.git/worktrees/fix\n", repo.display())).unwrap();
+    transcript(&env, "abab0001-0000-0000-0000-000000000001", &wt, "fix the cart in a worktree");
+
+    let (ok, out, err) = dreamer(&env, &["scan", "shop", "--json"]);
+    assert!(ok, "{err}");
+    assert!(out.contains("abab0001") && out.contains("\"project\":\"shop\""), "{out}");
+    let (ok, _, err) = dreamer(&env, &["dream", "shop"]);
+    assert!(ok, "{err}");
+    let sessions = env.root.join("home/dreams/shop/sessions.md");
+    assert!(read(sessions.clone()).contains("| shop |"), "{}", read(sessions.clone()));
+
+    // The worktree is removed when the work is merged. The session stays where it was.
+    fs::remove_dir_all(&wt).unwrap();
+    let (ok, out, _) = dreamer(&env, &["scan", "shop", "--json"]);
+    assert!(ok && out.contains("abab0001") && out.contains("\"project\":\"shop\""), "{out}");
+    let (ok, _, err) = dreamer(&env, &["dream", "shop"]);
+    assert!(ok, "{err}");
+    assert!(!err.contains("full rebuild") && err.contains("0 new"), "{err}");
+    assert!(read(sessions).contains("abab0001"));
+}
+
+#[test]
+fn a_removed_folder_keeps_the_dream_its_file_last_named() {
+    let env = setup();
+    let dir = env.root.join("scratch/feature");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(".dreamer.toml"), "dream = \"side\"\n").unwrap();
+    transcript(&env, "acac0001-0000-0000-0000-000000000001", &dir, "a side project");
+    assert!(dreamer(&env, &["dream", "side"]).0);
+    let side = env.root.join("home/dreams/side/sessions.md");
+    assert!(read(side.clone()).contains("acac0001"));
+
+    // The file changes while the folder still exists: that is what is remembered.
+    fs::write(dir.join(".dreamer.toml"), "dream = \"other\"\n").unwrap();
+    let (ok, _, err) = dreamer(&env, &["dream", "side", "other"]);
+    assert!(ok, "{err}");
+    assert!(!env.root.join("home/dreams/side").exists(), "{err}");
+    let other = env.root.join("home/dreams/other/sessions.md");
+    assert!(read(other.clone()).contains("acac0001"));
+
+    fs::remove_dir_all(env.root.join("scratch")).unwrap();
+    let (ok, _, err) = dreamer(&env, &["dream", "other"]);
+    assert!(ok, "{err}");
+    assert!(err.contains("0 new") && !err.contains("full rebuild"), "{err}");
+    assert!(read(other).contains("acac0001"));
+    let (_, out, _) = dreamer(&env, &["scan", "other", "--json"]);
+    assert!(out.contains("acac0001") && out.contains("\"dreams\":[\"other\"]"), "{out}");
+}

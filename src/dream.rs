@@ -407,6 +407,7 @@ mod tests {
                 ended_at: Some(format!("{date}T10:00:00Z")),
                 ..Default::default()
             },
+            folder: None,
             hash: "h".into(),
             prompt_version: String::new(),
             digested_at: String::new(),

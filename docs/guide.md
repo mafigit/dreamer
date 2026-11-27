@@ -40,8 +40,20 @@ Git repository whose tools mostly worked in one subfolder counts as that subfold
 started in `~/src` that worked in `~/src/app` uses `~/src/app/.dreamer.toml` if there is one, and
 `~/src/.dreamer.toml` otherwise.
 
-Also left out: dreamer's own LLM runs, sessions without a user message, subagent sessions, and
-sessions written to in the last `settle_minutes` (they are still running; the next run takes them).
+**Worktrees.** A linked Git worktree with no `.dreamer.toml` in it or above it uses the file of
+its main checkout, so worktrees that an agent tool keeps in a folder of its own are covered even
+when the file is not committed. All worktrees of a repository are one project.
+
+**Parallel sessions.** Each session is a transcript of its own, so any number can run in one
+repository at the same time. A session written to in the last `settle_minutes` is still running
+and waits for the next run.
+
+**Removed folders.** dreamer looks the file up again on every run, so changes take effect at once.
+It also remembers, with each session's digest, the file and project the session last had. When the
+folder is gone (a worktree removed after merging, a deleted scratch folder), that is what counts,
+so what was learned there stays in its dream.
+
+Also left out: dreamer's own LLM runs, sessions without a user message, and subagent sessions.
 
 ## 2. Which dream a session goes into
 

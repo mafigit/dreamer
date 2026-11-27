@@ -39,20 +39,22 @@ pub fn git_root(dir: &Path) -> Option<PathBuf> {
     dir.ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf)
 }
 
-/// The name of the repository `dir` is in. A linked worktree (`.git` is a file pointing into
-/// `<main>/.git/worktrees/`) has the name of its main repository, so all worktrees are one project.
-pub fn git_project(dir: &Path) -> Option<String> {
+/// The main checkout of the linked worktree `dir` is in: its `.git` is a file that points into
+/// `<main>/.git/worktrees/<name>`. `None` for a main checkout or a folder outside Git.
+pub fn main_repo(dir: &Path) -> Option<PathBuf> {
     let root = git_root(dir)?;
-    let dot_git = root.join(".git");
-    if dot_git.is_file() {
-        let text = std::fs::read_to_string(&dot_git).unwrap_or_default();
-        if let Some(main) = text.trim().strip_prefix("gitdir:").and_then(|g| g.trim().split("/.git/worktrees/").next())
-        {
-            if text.contains("/.git/worktrees/") {
-                return Path::new(main).file_name().map(|n| n.to_string_lossy().into_owned());
-            }
-        }
-    }
+    let text = std::fs::read_to_string(root.join(".git")).ok()?;
+    let gitdir = text.lines().find_map(|l| l.trim().strip_prefix("gitdir:"))?.trim();
+    let (main, _) = gitdir.split_once("/.git/worktrees/")?;
+    // Newer Git can write the path relative to the worktree.
+    let main = root.join(main);
+    Some(main.canonicalize().unwrap_or(main)).filter(|m| *m != root)
+}
+
+/// The name of the repository `dir` is in. A linked worktree has the name of its main
+/// repository, so all worktrees are one project.
+pub fn git_project(dir: &Path) -> Option<String> {
+    let root = main_repo(dir).or_else(|| git_root(dir))?;
     root.file_name().map(|n| n.to_string_lossy().into_owned())
 }
 
@@ -122,11 +124,15 @@ mod tests {
         assert_eq!(name(&marker, Some(&marker)), "general");
         assert_eq!(name(&root.join("src/loose"), None), "general");
 
-        // A linked worktree is the same project as its main repository.
+        // A linked worktree is the same project as its main repository, also with a relative path.
         let wt = root.join("worktrees/feature-x");
-        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::create_dir_all(wt.join("sub")).unwrap();
         std::fs::write(wt.join(".git"), format!("gitdir: {}/src/app/.git/worktrees/wt\n", root.display())).unwrap();
+        assert_eq!(name(&wt.join("sub"), None), "app");
+        assert_eq!(main_repo(&wt.join("sub")), Some(root.join("src/app").canonicalize().unwrap()));
+        std::fs::write(wt.join(".git"), "gitdir: ../../src/app/.git/worktrees/wt\n").unwrap();
         assert_eq!(name(&wt, None), "app");
+        assert_eq!(main_repo(&root.join("src/app/crates/core")), None, "a main checkout is not a worktree");
     }
 
     #[test]

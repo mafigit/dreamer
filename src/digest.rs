@@ -37,7 +37,12 @@ pub struct Digest {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Record {
+    /// The session as last seen. `meta.project` is the project it had then.
     pub meta: Meta,
+    /// The `.dreamer.toml` that covered the session when it was last seen, used once its folder
+    /// is gone (e.g. a removed worktree). Absent in digests from before 0.4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<Remembered>,
     /// Hash of the prompt version and the condensed transcript the digest was made from.
     pub hash: String,
     /// PROMPT_VERSION the digest was made with; older ones are redone.
@@ -45,6 +50,23 @@ pub struct Record {
     pub prompt_version: String,
     pub digested_at: String,
     pub digest: Digest,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Remembered {
+    pub local: crate::local::Local,
+    /// Where the file was.
+    pub file: String,
+}
+
+impl Remembered {
+    pub fn of(m: &Meta) -> Option<Remembered> {
+        m.local.as_ref().map(|l| Remembered { local: l.clone(), file: l.file.clone() })
+    }
+
+    pub fn local(&self) -> crate::local::Local {
+        crate::local::Local { file: self.file.clone(), ..self.local.clone() }
+    }
 }
 
 pub fn path(cfg: &Config, m: &Meta) -> PathBuf {
@@ -62,9 +84,24 @@ pub fn all(cfg: &Config) -> Vec<Record> {
     let mut out: Vec<Record> = files.iter().filter_map(|f| read_json(f)).collect();
     let mut finder = crate::local::Finder::default();
     for r in &mut out {
-        // The project name may have changed since the digest was made (a new `project = ...`).
+        // Once the session's folder is gone, it keeps the file and project it had when last seen.
+        if crate::local::folder_gone(&r.meta) {
+            if let Some(f) = &r.folder {
+                r.meta.local = Some(f.local());
+            }
+            continue;
+        }
+        // Otherwise both are looked up again, and remembered for the day the folder goes.
         let old = r.meta.project.clone();
         finder.apply(&mut r.meta);
+        let seen = Remembered::of(&r.meta);
+        if old != r.meta.project || seen != r.folder {
+            r.folder = seen;
+            if let Err(e) = write_json(&path(cfg, &r.meta), &*r) {
+                eprintln!("could not update {}: {e:#}", path(cfg, &r.meta).display());
+            }
+        }
+        // A new `project = ...` renames the topic of the session's learnings.
         if old != r.meta.project {
             for l in r.digest.learnings.iter_mut().filter(|l| l.topic.eq_ignore_ascii_case(&old)) {
                 l.topic = r.meta.project.clone();
@@ -163,6 +200,7 @@ pub fn ensure(cfg: &Config, metas: &[Meta], projects: &[String], opts: Opts) -> 
         let h = hash(&text);
         if let Some(mut r) = old.filter(|r| r.hash == h) {
             r.meta = m.clone();
+            r.folder = Remembered::of(m);
             write_json(&path(cfg, m), &r)?;
             stats.fresh += 1;
             continue;
@@ -192,6 +230,7 @@ pub fn ensure(cfg: &Config, metas: &[Meta], projects: &[String], opts: Opts) -> 
         eprintln!("  [{n}/{total}] {} {} — {}", job.meta.short_ref(), job.meta.project, digest.title);
         let rec = Record {
             meta: job.meta.clone(),
+            folder: Remembered::of(&job.meta),
             hash: job.hash,
             prompt_version: PROMPT_VERSION.into(),
             digested_at: chrono::Utc::now().to_rfc3339(),
