@@ -1,8 +1,8 @@
 class Dreamer < Formula
   desc "Distills coding-agent transcripts into versioned Markdown memory"
   homepage "https://github.com/mafigit/dreamer"
-  url "https://github.com/mafigit/dreamer/archive/refs/tags/v0.2.0.tar.gz"
-  sha256 "d7b442e25a1f534fbcb81b0c893c945e5c6d645aa981d22c0ee22fe5bc4ca15a"
+  url "https://github.com/mafigit/dreamer/archive/refs/tags/v0.3.1.tar.gz"
+  sha256 "77e2043c7c1711af741143cd65fcfed58ecfd5a66656205c07376b9caa0fd290"
   license "Apache-2.0"
   head "https://github.com/mafigit/dreamer.git", branch: "main"
 
