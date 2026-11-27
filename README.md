@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon.png" alt="dreamer icon: a crescent moon with sparkles above lines of text" width="128"></p>
+
 # dreamer
 
 Reads the transcripts of your coding agents (Claude Code, Codex), distills what they learned, and

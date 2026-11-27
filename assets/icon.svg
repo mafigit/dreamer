@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="dreamer icon: a crescent moon with sparkles above lines of text">
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b1b78"/>
+      <stop offset="0.55" stop-color="#1a1250"/>
+      <stop offset="1" stop-color="#0c0a2a"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="0.42" cy="0.42" r="0.6">
+      <stop offset="0" stop-color="#a06bff" stop-opacity="0.75"/>
+      <stop offset="0.55" stop-color="#6a3fe0" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#6a3fe0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="moon" x1="0.2" y1="0" x2="0.7" y2="1">
+      <stop offset="0" stop-color="#fff6cf"/>
+      <stop offset="1" stop-color="#ffc45a"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#b9e6ff"/>
+    </linearGradient>
+    <mask id="crescent">
+      <circle cx="226" cy="226" r="140" fill="#fff"/>
+      <circle cx="286" cy="182" r="120" fill="#000"/>
+    </mask>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <!-- four-point sparkle, radius 1, centred on 0,0 -->
+    <path id="star" d="M0-1Q0.12-0.12 1 0Q0.12 0.12 0 1Q-0.12 0.12-1 0Q-0.12-0.12 0-1Z"/>
+    <clipPath id="tile"><rect width="512" height="512" rx="116"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="url(#night)"/>
+    <rect width="512" height="512" fill="url(#aura)"/>
+
+    <!-- distant stars -->
+    <g fill="#fff">
+      <circle cx="52" cy="214" r="3.5" opacity="0.7"/>
+      <circle cx="430" cy="70" r="3" opacity="0.7"/>
+      <circle cx="462" cy="208" r="3.5" opacity="0.55"/>
+      <circle cx="70" cy="330" r="3" opacity="0.5"/>
+      <circle cx="170" cy="56" r="2.5" opacity="0.6"/>
+      <circle cx="120" cy="446" r="3" opacity="0.45"/>
+      <circle cx="318" cy="52" r="2" opacity="0.6"/>
+    </g>
+
+    <!-- moon: glow, then the crescent -->
+    <g mask="url(#crescent)" filter="url(#glow)" opacity="0.7">
+      <rect x="60" y="70" width="340" height="340" fill="#ffd46b"/>
+    </g>
+    <g mask="url(#crescent)">
+      <rect x="60" y="70" width="340" height="340" fill="url(#moon)"/>
+    </g>
+
+    <!-- sparkles -->
+    <use href="#star" transform="translate(322 188) scale(60)" fill="#bfe4ff" filter="url(#soft)" opacity="0.8"/>
+    <use href="#star" transform="translate(322 188) scale(60)" fill="url(#spark)"/>
+    <use href="#star" transform="translate(414 112) scale(24)" fill="#fff" opacity="0.95"/>
+    <use href="#star" transform="translate(100 104) scale(18)" fill="#fff" opacity="0.85"/>
+
+    <!-- what the dream leaves behind: lines of text -->
+    <g stroke="#fff" stroke-width="15" stroke-linecap="round" fill="none">
+      <path d="M296 402H440" opacity="0.92"/>
+      <path d="M296 438H408" opacity="0.62"/>
+      <path d="M296 474H366" opacity="0.36"/>
+    </g>
+  </g>
+</svg>
