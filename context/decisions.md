@@ -155,6 +155,38 @@ machines that only clone a dream), names the project like dreamer does (main che
 slugged) and is found again by its trailing `# dreamer:<dream>` comment, since JSON has no
 markers. serde_json's `preserve_order` keeps the user's key order.
 
+## MCP as a second way in, next to the files
+
+Importing `AGENTS.md` loads the same text into every session, and an agent only reaches the
+archives and other projects' topics if it decides to open the right file. `dreamer link --mcp`
+serves the dream through `dreamer mcp` instead: what every task needs (how to use it, the user,
+the topic table) goes into the server's instructions, which clients put in context, and the rest
+comes through five read-only tools. `search` is the reason to have it: entries are matched one by
+one across all topics and archives, by plain word scoring (whole words over parts, then
+confirmations, then dates, archive after the topic file). No embeddings, so it stays one static
+binary.
+
+- **No SDK.** The Rust MCP SDK needs tokio; stdio MCP is JSON-RPC, one message per line, which is
+  a small loop over serde_json. That keeps "Rust, no async".
+- **Read-only, no write tool.** Memory comes from transcripts; a `remember` tool would be a second
+  write path that the next dream overwrites. Corrections still go through the conversation.
+- **Reads the folder per call, needs nothing else.** A clone of a published dream serves as well
+  as `~/dreams`, and a new version or `git pull` is seen at once.
+- **One server per dream** (`dreamer-<dream>`), like one block per dream.
+- **Resources are the manifest's topics only.** A URI names a topic, never a path, so nothing
+  outside `topics/` (and no stray file in it) can be read through the server.
+- **The project comes from the server's working folder**, named like sessions are
+  (`.dreamer.toml` project, else the repository, worktrees as their main checkout). Agents start
+  stdio servers in the session's folder; tools take `project` for anything else.
+- **Claude Code is registered through `claude mcp add`**, not by editing `.claude.json`: running
+  sessions rewrite that file. The plain `~/.claude` keeps its servers in `~/.claude.json`, so the
+  call runs without `CLAUDE_CONFIG_DIR` there and with it for any other account. Codex's
+  `config.toml` is the user's own file and is edited with toml_edit.
+- **The SessionStart hook stays** in MCP mode. Agents skipped reading the topic when nothing put it
+  in context; they would skip a `project_memory` call for the same reason.
+- **One mode at a time.** Linking without `--mcp` takes the registration out, so a dream is never
+  imported and served at once.
+
 ## Install paths: release binaries, mise, a Homebrew formula in this repository
 
 A tag builds static binaries in CI (musl on Linux, so one file runs on any distribution) and

@@ -2,11 +2,19 @@
 //! (`<claude config dir>/CLAUDE.md`, `<codex home>/AGENTS.md`), and for Claude Code a
 //! `SessionStart` hook in `<claude config dir>/settings.json` that prints the topic file of the
 //! repository a session starts in. Running it again replaces both; `--remove` takes them out.
+//!
+//! With `--mcp`, the block points at the dream's MCP server (`dreamer mcp`) instead of importing
+//! its files, and the server is registered with each account: through `claude mcp add` for Claude
+//! Code (its `.claude.json` is rewritten by every running session, so dreamer does not edit it)
+//! and as `[mcp_servers.<name>]` in Codex's `config.toml`. Linking without `--mcp` takes the
+//! registration out again, so each run leaves one way of reading the dream.
 
 use crate::config::{Config, home};
+use crate::mcp::server_name;
 use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Style {
@@ -14,6 +22,19 @@ pub enum Style {
     Import,
     /// Codex and others: no imports, so the block tells the agent to read the file.
     Read,
+    /// The dream is served by its MCP server; the block says so.
+    Mcp,
+}
+
+/// Where an account registers MCP servers.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Registry {
+    /// Claude Code, through `claude mcp add --scope user`. `default` is the plain `~/.claude`,
+    /// whose settings live in `~/.claude.json`; any other config dir has its own `.claude.json`
+    /// and is selected with `CLAUDE_CONFIG_DIR`.
+    Claude { dir: PathBuf, default: bool },
+    /// Codex: `[mcp_servers.<name>]` in this `config.toml`.
+    Codex { config: PathBuf },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +45,8 @@ pub struct Target {
     pub source: String,
     /// Claude Code's settings.json, which gets the SessionStart hook.
     pub settings: Option<PathBuf>,
+    /// Where the account registers MCP servers; none for --file.
+    pub registry: Option<Registry>,
 }
 
 fn begin(name: &str) -> String {
@@ -58,6 +81,14 @@ pub fn block(name: &str, dir: &str, style: Style) -> String {
              about the user, their projects and their systems. Paths in it are relative to {dir}.\n\
              Follow its \"How to use this\" section, and read a project's file in {dir}/topics/\n\
              before you work on that project."
+        ),
+        Style::Mcp => format!(
+            "## Memory from earlier sessions (dreamer: {name})\n\n\
+             The MCP server `{server}` serves what earlier agent sessions learned about the user, their\n\
+             projects and their systems ({dir}). Follow its instructions; if they are not in your\n\
+             context, call its `overview` tool first. Call `project_memory` before you work on a\n\
+             project, and `search` when something may have come up in an earlier session.",
+            server = server_name(name)
         ),
     };
     format!("{}\n{body}\n{}", begin(name), end(name))
@@ -202,10 +233,21 @@ pub fn targets(cfg: &Config, only: &[String]) -> Result<Vec<Target>> {
         .map(|s| {
             let (file, style) =
                 if s.kind == "claude" { ("CLAUDE.md", Style::Import) } else { ("AGENTS.md", Style::Read) };
-            let settings = (s.kind == "claude").then(|| Path::new(&s.dir).join("settings.json"));
-            Target { file: Path::new(&s.dir).join(file), style, source: s.name.clone(), settings }
+            let dir = Path::new(&s.dir);
+            let settings = (s.kind == "claude").then(|| dir.join("settings.json"));
+            let registry = if s.kind == "claude" {
+                Registry::Claude { dir: dir.to_path_buf(), default: is_default_claude(dir) }
+            } else {
+                Registry::Codex { config: dir.join("config.toml") }
+            };
+            Target { file: dir.join(file), style, source: s.name.clone(), settings, registry: Some(registry) }
         })
         .collect())
+}
+
+/// Is `dir` the plain `~/.claude`, whose Claude Code settings are `~/.claude.json`?
+fn is_default_claude(dir: &Path) -> bool {
+    dir == Path::new(&home()).join(".claude")
 }
 
 /// The style for an explicit file: imports for CLAUDE.md, a read instruction for anything else.
@@ -242,13 +284,169 @@ fn apply_hook(path: &Path, name: &str, shown: &str, remove_hook_: bool) -> Resul
     })
 }
 
-/// Write or remove the block (and hook) in every target. Returns one line per file for the user.
-pub fn apply(name: &str, dir: &Path, targets: &[Target], remove_block: bool) -> Result<Vec<String>> {
+/// The command that starts the MCP server of the dream in `dir`: `dreamer` when that is this
+/// binary on the PATH (so an upgrade keeps working), else this binary's full path.
+pub fn server_command(dir: &Path) -> Vec<String> {
+    let me = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+    let on_path = std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path)
+            .map(|d| d.join("dreamer"))
+            .find(|p| p.is_file())
+            .is_some_and(|p| p.canonicalize().ok() == me)
+    });
+    let program = match (&me, on_path) {
+        (Some(me), false) => me.to_string_lossy().into_owned(),
+        _ => "dreamer".to_string(),
+    };
+    vec![program, "mcp".into(), show(dir, &home())]
+}
+
+/// Codex's config with the server `name` running `command`, replaced in place or added.
+pub fn codex_upsert(text: &str, name: &str, command: &[String]) -> Result<String> {
+    let mut doc: toml_edit::DocumentMut = text.parse().context("config.toml is not valid TOML")?;
+    let servers = doc
+        .entry("mcp_servers")
+        .or_insert_with(|| {
+            let mut t = toml_edit::Table::new();
+            t.set_implicit(true);
+            toml_edit::Item::Table(t)
+        })
+        .as_table_mut()
+        .context("\"mcp_servers\" in config.toml is not a table")?;
+    let mut server = toml_edit::Table::new();
+    server["command"] = toml_edit::value(command[0].as_str());
+    server["args"] = toml_edit::value(command[1..].iter().map(String::as_str).collect::<toml_edit::Array>());
+    servers.insert(name, toml_edit::Item::Table(server));
+    Ok(doc.to_string())
+}
+
+/// Codex's config without the server `name`; an `mcp_servers` table it leaves empty goes too.
+pub fn codex_remove(text: &str, name: &str) -> Result<String> {
+    let mut doc: toml_edit::DocumentMut = text.parse().context("config.toml is not valid TOML")?;
+    if let Some(servers) = doc.get_mut("mcp_servers").and_then(|s| s.as_table_mut()) {
+        if servers.remove(name).is_none() {
+            return Ok(text.to_string());
+        }
+        if servers.is_empty() {
+            doc.remove("mcp_servers");
+        }
+    }
+    Ok(doc.to_string())
+}
+
+/// Claude Code's global settings file for a config dir.
+fn claude_json(dir: &Path, default: bool) -> PathBuf {
+    if default { Path::new(&home()).join(".claude.json") } else { dir.join(".claude.json") }
+}
+
+/// The command a Claude Code account has registered for `name`, if any.
+fn claude_registered(file: &Path, name: &str) -> Option<Vec<String>> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    let s = v.get("mcpServers")?.get(name)?;
+    let mut cmd = vec![s["command"].as_str().unwrap_or("").to_string()];
+    cmd.extend(s["args"].as_array().into_iter().flatten().map(|a| a.as_str().unwrap_or("").to_string()));
+    Some(cmd)
+}
+
+/// `claude mcp ...` for the account in `dir`. `Err` with the reason when `claude` could not be
+/// started at all (not on the PATH, not a program); `Ok(Err)` when it ran and failed.
+fn claude_mcp(dir: &Path, default: bool, args: &[&str]) -> std::result::Result<Result<()>, std::io::Error> {
+    let mut c = Command::new("claude");
+    c.arg("mcp").args(args).stdin(std::process::Stdio::null());
+    if default {
+        c.env_remove("CLAUDE_CONFIG_DIR");
+    } else {
+        c.env("CLAUDE_CONFIG_DIR", dir);
+    }
+    let out = c.output()?;
+    if !out.status.success() {
+        return Ok(Err(anyhow::anyhow!(
+            "claude mcp {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    Ok(Ok(()))
+}
+
+/// The shell line that does what `claude_mcp` would, for when `claude` cannot be run.
+fn claude_hint(dir: &Path, default: bool, args: &[&str]) -> String {
+    let env = if default { String::new() } else { format!("CLAUDE_CONFIG_DIR={} ", sh_quote(&dir.to_string_lossy())) };
+    format!("{env}claude mcp {}", args.iter().map(|a| sh_quote(a)).collect::<Vec<_>>().join(" "))
+}
+
+/// Register (`command` given) or unregister the dream's MCP server with one account. Returns the
+/// report line, or none when there was nothing to take out.
+fn apply_registry(r: &Registry, source: &str, server: &str, command: Option<&[String]>) -> Result<Option<String>> {
+    match r {
+        Registry::Codex { config } => {
+            let old = std::fs::read_to_string(config).unwrap_or_default();
+            let new = match command {
+                Some(cmd) => codex_upsert(&old, server, cmd)?,
+                None => codex_remove(&old, server)?,
+            };
+            if new == old {
+                return Ok(
+                    command.map(|_| format!("{:<9} {} ({source}, MCP server {server})", "unchanged", config.display()))
+                );
+            }
+            if let Some(parent) = config.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(config, new)?;
+            let what = match command {
+                None => "removed",
+                Some(_) if old.contains(&format!("[mcp_servers.{server}]")) => "updated",
+                Some(_) => "added",
+            };
+            Ok(Some(format!("{what:<9} {} ({source}, MCP server {server})", config.display())))
+        }
+        Registry::Claude { dir, default } => {
+            let file = claude_json(dir, *default);
+            let old = claude_registered(&file, server);
+            let line = |what: &str| format!("{what:<9} {} ({source}, MCP server {server})", file.display());
+            let skipped = |args: &[&str], e: std::io::Error| {
+                format!("{}: could not run claude ({e}); run: {}", line("skipped"), claude_hint(dir, *default, args))
+            };
+            if old.as_deref() == command {
+                return Ok(command.map(|_| line("unchanged")));
+            }
+            if old.is_some() {
+                let args = ["remove", "--scope", "user", server];
+                match claude_mcp(dir, *default, &args) {
+                    Ok(done) => done?,
+                    Err(e) => return Ok(Some(skipped(&args, e))),
+                }
+            }
+            let Some(cmd) = command else { return Ok(Some(line("removed"))) };
+            let mut args = vec!["add", "--scope", "user", server, "--"];
+            args.extend(cmd.iter().map(String::as_str));
+            match claude_mcp(dir, *default, &args) {
+                Ok(done) => done?,
+                Err(e) => return Ok(Some(skipped(&args, e))),
+            }
+            Ok(Some(line(if old.is_some() { "updated" } else { "added" })))
+        }
+    }
+}
+
+/// Write or remove the block (and hook) in every target. With `server` (the command that starts
+/// the dream's MCP server), the block points at the server and the server is registered with each
+/// account; without it, a registration left from an earlier `--mcp` is taken out. Returns one line
+/// per file for the user.
+pub fn apply(
+    name: &str,
+    dir: &Path,
+    targets: &[Target],
+    remove_block: bool,
+    server: Option<&[String]>,
+) -> Result<Vec<String>> {
     let shown = show(dir, &home());
     let mut report = Vec::new();
     for t in targets {
+        let style = if server.is_some() { Style::Mcp } else { t.style };
         let old = std::fs::read_to_string(&t.file).unwrap_or_default();
-        let new = if remove_block { remove(&old, name) } else { upsert(&old, name, &block(name, &shown, t.style)) };
+        let new = if remove_block { remove(&old, name) } else { upsert(&old, name, &block(name, &shown, style)) };
         let what = if new == old {
             "unchanged"
         } else if remove_block {
@@ -268,6 +466,10 @@ pub fn apply(name: &str, dir: &Path, targets: &[Target], remove_block: bool) -> 
         if let Some(settings) = &t.settings {
             let what = apply_hook(settings, name, &shown, remove_block)?;
             report.push(format!("{what:<9} {} ({}, SessionStart hook)", settings.display(), t.source));
+        }
+        if let Some(r) = &t.registry {
+            let command = if remove_block { None } else { server };
+            report.extend(apply_registry(r, &t.source, &server_name(name), command)?);
         }
     }
     Ok(report)
@@ -335,6 +537,33 @@ mod tests {
     }
 
     #[test]
+    fn mcp_block_names_the_server() {
+        let b = block("work", "~/dreams/work", Style::Mcp);
+        assert!(b.contains("MCP server `dreamer-work`") && b.contains("`overview`") && !b.contains('@'), "{b}");
+    }
+
+    #[test]
+    fn codex_servers_are_upserted_and_removed_keeping_the_rest() {
+        let original = "model = \"o3\" # mine\n\n[mcp_servers.other]\ncommand = \"x\"\n";
+        let cmd: Vec<String> = ["dreamer", "mcp", "~/dreams/work"].map(String::from).to_vec();
+        let once = codex_upsert(original, "dreamer-work", &cmd).unwrap();
+        assert!(once.starts_with(original), "{once}");
+        assert!(
+            once.contains("[mcp_servers.dreamer-work]\ncommand = \"dreamer\"\nargs = [\"mcp\", \"~/dreams/work\"]"),
+            "{once}"
+        );
+        assert_eq!(codex_upsert(&once, "dreamer-work", &cmd).unwrap(), once);
+        let moved = codex_upsert(&once, "dreamer-work", &["/bin/dreamer".into(), "mcp".into(), "/d".into()]).unwrap();
+        assert!(moved.contains("\"/d\"") && !moved.contains("~/dreams/work"), "{moved}");
+        assert_eq!(codex_remove(&moved, "dreamer-work").unwrap(), original);
+        let alone = codex_upsert("", "dreamer-work", &cmd).unwrap();
+        assert!(alone.starts_with("[mcp_servers.dreamer-work]"), "{alone}");
+        assert_eq!(codex_remove(&alone, "dreamer-work").unwrap(), "");
+        assert_eq!(codex_remove(original, "dreamer-work").unwrap(), original);
+        assert!(codex_upsert("mcp_servers = 1", "x", &cmd).is_err());
+    }
+
+    #[test]
     fn hook_is_upserted_next_to_other_hooks_and_removed_cleanly() {
         let mine = json!({"type": "command", "command": "echo hi"});
         let original = json!({"model": "x", "hooks": {"SessionStart": [{"hooks": [mine]}]}});
@@ -378,5 +607,62 @@ mod tests {
         assert!(run(&tmp.path().join("wt")).ends_with("app memory\n"));
         assert_eq!(run(&dream), "");
         assert_eq!(sh_dir("~/dreams/it's"), "\"$HOME\"'/dreams/it'\\''s'");
+    }
+}
+
+#[cfg(test)]
+mod props {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// Codex configs as people write them: top-level keys, comments, tables, other MCP servers.
+    fn config() -> impl Strategy<Value = String> {
+        let key = "[a-z][a-z_]{0,7}";
+        let item = prop_oneof![
+            (key, "[a-zA-Z0-9 ./~-]{0,12}").prop_map(|(k, v)| format!("{k} = \"{v}\"")),
+            (key, any::<u16>()).prop_map(|(k, n)| format!("{k} = {n}")),
+            "# [a-z ]{0,20}".prop_map(String::from),
+            Just(String::new()),
+        ];
+        let table = prop_oneof![
+            key.prop_map(|k| format!("[{k}]")),
+            key.prop_map(|k| format!("[mcp_servers.{k}]\ncommand = \"{k}\"")),
+            key.prop_map(|k| format!("[profiles.{k}]")),
+        ];
+        (
+            prop::collection::vec(item.clone(), 0..4),
+            prop::collection::vec((table, prop::collection::vec(item, 0..3)), 0..4),
+        )
+            .prop_map(|(top, tables)| {
+                let mut lines = top;
+                let mut seen = std::collections::BTreeSet::new();
+                for (t, items) in tables {
+                    if !seen.insert(t.clone()) {
+                        continue;
+                    }
+                    lines.push(t);
+                    let mut keys = std::collections::BTreeSet::from(["command".to_string()]);
+                    lines.extend(items.into_iter().filter(|i| {
+                        let k = i.split(" = ").next().unwrap_or("").to_string();
+                        !i.contains(" = ") || keys.insert(k)
+                    }));
+                }
+                lines.join("\n") + "\n"
+            })
+            .prop_filter("valid TOML", |t| t.parse::<toml_edit::DocumentMut>().is_ok())
+    }
+
+    proptest! {
+        /// Adding the server twice is adding it once, and removing it gives back the config as
+        /// it was, byte for byte.
+        #[test]
+        fn codex_server_round_trips(text in config(), dir in "[a-z/~]{1,12}") {
+            let cmd = vec!["dreamer".to_string(), "mcp".to_string(), dir];
+            let once = codex_upsert(&text, "dreamer-work", &cmd).unwrap();
+            prop_assert_eq!(codex_upsert(&once, "dreamer-work", &cmd).unwrap(), once.clone());
+            let doc: toml_edit::DocumentMut = once.parse().unwrap();
+            prop_assert_eq!(doc["mcp_servers"]["dreamer-work"]["command"].as_str(), Some("dreamer"));
+            prop_assert_eq!(codex_remove(&once, "dreamer-work").unwrap(), text);
+        }
     }
 }

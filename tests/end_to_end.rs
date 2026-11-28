@@ -58,8 +58,21 @@ fn dreamer(env: &Env, args: &[&str]) -> (bool, String, String) {
 
 /// Run dreamer with `input` on stdin (the answers to `dreamer init`).
 fn dreamer_in(env: &Env, args: &[&str], input: &str) -> (bool, String, String) {
+    dreamer_at(env, args, input, &env.root, None)
+}
+
+/// The PATH with `bin` first.
+fn path_with(bin: &Path) -> String {
+    format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())
+}
+
+/// The same in the folder `cwd`, with `path` as the PATH (default: this process's).
+fn dreamer_at(env: &Env, args: &[&str], input: &str, cwd: &Path, path: Option<&str>) -> (bool, String, String) {
     use std::io::Write;
+    let path = path.map(String::from).unwrap_or_else(|| std::env::var("PATH").unwrap_or_default());
     let mut child = Command::new(env!("CARGO_BIN_EXE_dreamer"))
+        .current_dir(cwd)
+        .env("PATH", path)
         .env("HOME", env.root.join("home"))
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("CODEX_HOME")
@@ -611,4 +624,153 @@ fn a_removed_folder_keeps_the_dream_its_file_last_named() {
     assert!(read(other).contains("acac0001"));
     let (_, out, _) = dreamer(&env, &["scan", "other", "--json"]);
     assert!(out.contains("acac0001") && out.contains("\"dreams\":[\"other\"]"), "{out}");
+}
+
+/// Stand-in for `claude mcp add/remove --scope user`: logs the call and keeps the one server in
+/// `.claude.json` of the account `CLAUDE_CONFIG_DIR` selects (`~/.claude.json` without it).
+const FAKE_CLAUDE: &str = r#"#!/bin/sh
+echo "${CLAUDE_CONFIG_DIR:-default} $*" >> "$HOME/claude-calls.log"
+f="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
+case "$1 $2" in
+  "mcp add") name=$5; shift 6; cmd=$1; shift; args=""
+    for a; do args="$args\"$a\","; done
+    printf '{"keep":1,"mcpServers":{"%s":{"type":"stdio","command":"%s","args":[%s]}}}\n' "$name" "$cmd" "${args%,}" > "$f" ;;
+  "mcp remove") printf '{"keep":1}\n' > "$f" ;;
+esac
+"#;
+
+/// A folder with the fake `claude` in it, to put on the PATH.
+fn fake_claude(env: &Env) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = env.root.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("claude"), FAKE_CLAUDE).unwrap();
+    fs::set_permissions(bin.join("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+#[test]
+fn link_mcp_registers_a_server_that_answers_over_stdio() {
+    let env = setup();
+    assert!(dreamer(&env, &["dream", "work"]).0);
+    let bin = fake_claude(&env);
+    let home = env.root.join("home");
+
+    // --mcp: the block points at the server, Codex gets it in config.toml, Claude Code through
+    // `claude mcp add` (the plain ~/.claude without CLAUDE_CONFIG_DIR); the hook stays.
+    let (ok, out, err) = dreamer_at(&env, &["link", "work", "--mcp"], "", &env.root, Some(&path_with(&bin)));
+    assert!(ok, "{err}");
+    assert_eq!(
+        out.lines().filter(|l| l.contains("MCP server dreamer-work") && l.starts_with("added")).count(),
+        2,
+        "{out}"
+    );
+    let claude_md = read(home.join(".claude/CLAUDE.md"));
+    assert!(claude_md.contains("MCP server `dreamer-work`") && !claude_md.contains('@'), "{claude_md}");
+    assert!(read(home.join(".claude/settings.json")).contains("# dreamer:work"));
+    let codex = read(home.join(".codex/config.toml"));
+    assert!(codex.contains("[mcp_servers.dreamer-work]") && codex.contains("\"mcp\", \"~/dreams/work\""), "{codex}");
+    let calls = read(home.join("claude-calls.log"));
+    assert!(
+        calls.starts_with("default mcp add --scope user dreamer-work -- ")
+            && calls.trim_end().ends_with(" mcp ~/dreams/work"),
+        "{calls}"
+    );
+
+    // Again: nothing to do.
+    let (_, out, _) = dreamer_at(&env, &["link", "work", "--mcp"], "", &env.root, Some(&path_with(&bin)));
+    assert!(out.lines().all(|l| l.starts_with("unchanged")), "{out}");
+
+    // The server, started where an agent would start it: in the project's folder.
+    let input = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"project_memory","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"linter commit"}}}"#,
+    ]
+    .join("\n");
+    let (ok, out, err) = dreamer_at(&env, &["mcp", "~/dreams/work"], &input, &env.root.join("src/acme-app"), None);
+    assert!(ok, "{err}");
+    let replies: Vec<serde_json::Value> = out.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(replies.len(), 3, "{out}");
+    let instructions = replies[0]["result"]["instructions"].as_str().unwrap();
+    assert!(
+        instructions.contains("This folder is the project `acme-app`") && instructions.contains("Run the linter"),
+        "{instructions}"
+    );
+    let memory = replies[1]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(memory.starts_with("# acme-app (dreamer: work") && memory.contains("Frames snap to the grid."), "{memory}");
+    let found = replies[2]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        found.contains("**user** (Facts)") && found.contains("Run the linter") && !found.contains("supersecret"),
+        "{found}"
+    );
+
+    // Linking without --mcp goes back to the import and takes the registrations out.
+    let (ok, out, err) = dreamer_at(&env, &["link", "work"], "", &env.root, Some(&path_with(&bin)));
+    assert!(ok, "{err}");
+    assert_eq!(out.lines().filter(|l| l.starts_with("removed") && l.contains("MCP server")).count(), 2, "{out}");
+    assert!(read(home.join(".claude/CLAUDE.md")).contains("@~/dreams/work/AGENTS.md"));
+    assert!(!read(home.join(".codex/config.toml")).contains("mcp_servers"));
+    assert_eq!(read(home.join(".claude.json")), "{\"keep\":1}\n");
+}
+
+#[test]
+fn link_mcp_selects_each_claude_account_follows_the_binary_and_works_without_claude() {
+    let env = setup();
+    assert!(dreamer(&env, &["dream", "work"]).0);
+    let bin = fake_claude(&env);
+    let home = env.root.join("home");
+    let other = home.join(".claude-work");
+    fs::create_dir_all(other.join("projects")).unwrap();
+    let exe = Path::new(env!("CARGO_BIN_EXE_dreamer")).canonicalize().unwrap();
+
+    // dreamer is not on the PATH: the server runs by its full path. Any account but the plain
+    // ~/.claude is selected with CLAUDE_CONFIG_DIR and keeps its servers in its own .claude.json.
+    let args = ["link", "work", "--mcp", "--source", "claude", "--source", "claude-work"];
+    let (ok, out, err) = dreamer_at(&env, &args, "", &env.root, Some(&path_with(&bin)));
+    assert!(ok, "{err}");
+    let calls = read(home.join("claude-calls.log"));
+    assert!(calls.lines().any(|l| l.starts_with(&format!("{} mcp add", other.display()))), "{calls}");
+    assert!(calls.lines().any(|l| l.starts_with("default mcp add")), "{calls}");
+    assert!(read(other.join(".claude.json")).contains(&format!("\"command\":\"{}\"", exe.display())), "{out}");
+    assert!(read(home.join(".claude.json")).contains("dreamer-work"));
+
+    // Once dreamer is on the PATH, the plain name is registered instead, so an upgrade that moves
+    // the binary keeps working: every registration is replaced.
+    std::os::unix::fs::symlink(&exe, bin.join("dreamer")).unwrap();
+    let (ok, out, err) = dreamer_at(&env, &["link", "work", "--mcp"], "", &env.root, Some(&path_with(&bin)));
+    assert!(ok, "{err}");
+    assert_eq!(out.lines().filter(|l| l.starts_with("updated") && l.contains("MCP server")).count(), 2, "{out}");
+    assert_eq!(out.lines().filter(|l| l.starts_with("added") && l.contains("MCP server")).count(), 1, "codex: {out}");
+    assert!(read(home.join(".claude.json")).contains("\"command\":\"dreamer\""));
+    let calls = read(home.join("claude-calls.log"));
+    assert!(calls.lines().any(|l| l == "default mcp remove --scope user dreamer-work"), "{calls}");
+    let (_, out, _) = dreamer_at(&env, &["link", "work", "--mcp"], "", &env.root, Some(&path_with(&bin)));
+    assert!(out.lines().all(|l| l.starts_with("unchanged")), "{out}");
+    assert!(read(home.join(".codex/config.toml")).contains("command = \"dreamer\""));
+    fs::remove_file(bin.join("dreamer")).unwrap();
+    let (_, out, _) =
+        dreamer_at(&env, &["link", "work", "--mcp", "--source", "codex"], "", &env.root, Some(&path_with(&bin)));
+    assert!(
+        out.contains("updated") && read(home.join(".codex/config.toml")).contains(&exe.display().to_string()),
+        "{out}"
+    );
+
+    // Without claude on the PATH, nothing fails: dreamer says what to run.
+    fs::remove_file(home.join(".claude.json")).unwrap();
+    let empty = env.root.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    let args = ["link", "work", "--mcp", "--source", "claude"];
+    let (ok, out, err) = dreamer_at(&env, &args, "", &env.root, Some(&empty.display().to_string()));
+    assert!(ok, "{err}");
+    let line = out.lines().find(|l| l.contains("MCP server")).unwrap();
+    assert!(line.starts_with("skipped") && line.contains("could not run claude"), "{out}");
+    assert!(line.contains("run: claude mcp 'add' '--scope' 'user' 'dreamer-work' '--' "), "{out}");
+
+    // Nor when there is a claude that cannot be run.
+    fs::write(empty.join("claude"), "not a program").unwrap();
+    let (ok, out, err) = dreamer_at(&env, &args, "", &env.root, Some(&empty.display().to_string()));
+    assert!(ok, "{err}");
+    assert!(out.contains("skipped") && out.contains("could not run claude"), "{out}");
 }

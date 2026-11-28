@@ -30,7 +30,12 @@ init.rs                    -> the guided setup: groups accounts into sets, turns
                               folders into candidates, asks, then writes dreams.<name>.folders,
                               exclude_sources and link blocks
 link.rs                    -> marked block in the accounts' global CLAUDE.md / AGENTS.md, and a
-                              SessionStart hook in Claude Code's settings.json
+                              SessionStart hook in Claude Code's settings.json; with --mcp, the
+                              server registered per account (claude mcp add, Codex config.toml)
+mcp.rs                     -> `dreamer mcp`: MCP over stdio (JSON-RPC lines, no SDK), overview as
+                              instructions, tools overview/project_memory/search/read_topic/
+                              sessions, topic files as resources; reads the dream folder per call
+recall.rs                  -> search and section picking over topic bodies, pure
 llm.rs                     -> runs the llm command with the prompt on stdin, timeout, JSON extraction
 ```
 

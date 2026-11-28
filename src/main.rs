@@ -8,9 +8,11 @@ mod init;
 mod link;
 mod llm;
 mod local;
+mod mcp;
 mod memory;
 mod pool;
 mod project;
+mod recall;
 mod redact;
 mod render;
 mod sessions;
@@ -119,6 +121,7 @@ enum Cmd {
     /// Point agents at a dream: add (or update, or --remove) a block in each account's global
     /// instructions (<claude dir>/CLAUDE.md imports it, <codex home>/AGENTS.md says to read it)
     /// and a SessionStart hook in <claude dir>/settings.json that loads the repository's topic.
+    /// With --mcp, register the dream's MCP server with each account instead of importing files.
     Link {
         /// Dream name, or a folder with a dream (e.g. a clone of a published one).
         target: String,
@@ -131,6 +134,18 @@ enum Cmd {
         /// Take the block out again.
         #[arg(long)]
         remove: bool,
+        /// Serve the dream through `dreamer mcp` instead of importing its files: registers the
+        /// server with Claude Code (claude mcp add) and Codex (config.toml). Linking without it
+        /// takes the registration out again.
+        #[arg(long, conflicts_with = "remove")]
+        mcp: bool,
+    },
+    /// Serve a dream over MCP (stdio) for agents: its overview as instructions, and tools to read a
+    /// project's memory, search all topics and archives, read topics and look up sessions.
+    /// Usually started by the agent; `dreamer link <dream> --mcp` registers it.
+    Mcp {
+        /// Dream name, or a folder with a dream (e.g. a clone of a published one).
+        target: String,
     },
     /// List the accounts whose transcripts dreamer found.
     Sources,
@@ -161,7 +176,18 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Scan { dream, all, limit, json } => scan(&cfg, dream, all, limit, json),
         Cmd::Sources => sources(&cfg),
         Cmd::Filters { test } => filters(&cfg, test),
-        Cmd::Link { target, sources, file, remove } => link_cmd(&cfg, &target, &sources, &file, remove),
+        Cmd::Link { target, sources, file, remove, mcp } => link_cmd(&cfg, &target, &sources, &file, remove, mcp),
+        Cmd::Mcp { target } => {
+            let (name, dir) = if config::valid_name(&target) {
+                (target.clone(), dreams_dir.join(&target))
+            } else {
+                let dir = PathBuf::from(config::expand_home(&target));
+                let dir = dir.canonicalize().unwrap_or(dir);
+                (dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "dream".into()), dir)
+            };
+            let project = std::env::current_dir().ok().and_then(|d| current_project(&cfg, &d));
+            mcp::Server { name, dir, project }.run(std::io::stdin().lock(), std::io::stdout().lock())
+        }
         Cmd::Dream { dreams, full, dry_run, no_publish } => {
             let listed = sessions::list(&cfg)?;
             let names = if dreams.is_empty() { dream::names(&cfg, &listed, &digest::all(&cfg)) } else { dreams };
@@ -364,7 +390,18 @@ fn sources(cfg: &Config) -> Result<()> {
     Ok(())
 }
 
-fn link_cmd(cfg: &Config, target: &str, only: &[String], files: &[PathBuf], remove: bool) -> Result<()> {
+/// The project of the folder an agent runs in, named as dreamer names its sessions' projects
+/// (`.dreamer.toml` project, else the repository) and slugged like topics. None outside a project.
+fn current_project(cfg: &Config, dir: &std::path::Path) -> Option<String> {
+    let name = match local::Finder::new(cfg).for_dir(dir) {
+        Some(local::Local { project: Some(p), .. }) => p,
+        Some(l) => project::name(dir, Some(l.dir())),
+        None => project::name(dir, None),
+    };
+    (name != "general").then(|| dream::slug(&name))
+}
+
+fn link_cmd(cfg: &Config, target: &str, only: &[String], files: &[PathBuf], remove: bool, mcp: bool) -> Result<()> {
     let (name, dir) = if config::valid_name(target) {
         (target.to_string(), cfg.dreams_dir().join(target))
     } else {
@@ -389,13 +426,15 @@ fn link_cmd(cfg: &Config, target: &str, only: &[String], files: &[PathBuf], remo
                 style: link::style_for(f),
                 source: "file".into(),
                 settings: None,
+                registry: None,
             })
             .collect()
     };
     if targets.is_empty() {
         bail!("no agent account found; pass --file");
     }
-    for line in link::apply(&name, &dir, &targets, remove)? {
+    let server = mcp.then(|| link::server_command(&dir));
+    for line in link::apply(&name, &dir, &targets, remove, server.as_deref())? {
         println!("{line}");
     }
     Ok(())

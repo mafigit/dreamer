@@ -4,8 +4,8 @@ Rust CLI (edition 2024, no async). `cargo test` runs unit tests and `tests/end_t
 drives the binary against `tests/fixtures/` with `tests/fake-llm.sh` as the LLM. Run
 `cargo test`, `cargo clippy --all-targets` and `cargo fmt --check` before committing.
 
-- Keep parsing, project naming, condensing, redaction and rendering pure and unit-tested; I/O lives in
-  `sessions.rs`, `digest.rs`, `dream.rs`, `store.rs` and `llm.rs`.
+- Keep parsing, project naming, condensing, redaction, rendering and search pure and unit-tested; I/O
+  lives in `sessions.rs`, `digest.rs`, `dream.rs`, `store.rs`, `llm.rs` and `mcp.rs`.
 - A new transcript format is a new file in `src/sources/` that returns a `Session`, plus a fixture
   and a test.
 - Changing `prompts/digest.md` in a way that should redo digests: bump `PROMPT_VERSION`.

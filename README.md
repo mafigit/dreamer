@@ -65,6 +65,11 @@ cd ~/src/dotfiles   && dreamer mark private
 dreamer link work                              # tell Claude Code and Codex to read it
 ```
 
+Rather have agents ask for memory than load it? `dreamer link work --mcp` registers an MCP
+server instead (`dreamer mcp`, read-only): the essentials arrive as its instructions, and tools
+search all topics and their archives, read a project's memory and look up cited sessions. See
+[the guide](docs/guide.md#9-getting-the-memory-to-agents).
+
 Run `dreamer dream` again whenever you like (cron, a systemd timer); runs with nothing new do
 nothing.
 
@@ -140,6 +145,8 @@ dreamer history work              # versions
 dreamer diff work                 # what the last version changed (or: diff work ~2, diff work <tag>)
 dreamer rollback work ~1          # restore the version before, as a new version
 dreamer link work                 # point agents at a dream (--source, --file, --remove)
+dreamer link work --mcp           # or serve it to them through MCP instead of importing files
+dreamer mcp work                  # the MCP server itself (stdio); agents start it
 dreamer publish                   # push dreams to their Git remotes
 dreamer sources                   # the accounts dreamer found
 dreamer filters                   # what is removed before anything reaches the LLM
@@ -177,7 +184,7 @@ memory). There, dreamer is only needed for `link`:
 ```sh
 git clone ssh://git@git.example.org/me/dreams-work.git ~/.dreams/work
 git -C ~/.dreams/work pull -q --ff-only        # e.g. hourly from cron
-dreamer link ~/.dreams/work
+dreamer link ~/.dreams/work                    # or: dreamer link ~/.dreams/work --mcp
 ```
 
 ## Privacy

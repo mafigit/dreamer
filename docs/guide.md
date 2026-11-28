@@ -190,6 +190,28 @@ session starts in, so project memory is in context without the agent having to r
 `--file` targets another agent's instructions file, `--remove` takes the block out. Link private
 memory only into accounts that should see it.
 
+**Or through MCP.** `dreamer link work --mcp` serves the dream through `dreamer mcp` instead of
+importing its files. The block then only names the server; the server's instructions carry what
+`AGENTS.md` would (how to use it, about the user, the topic table), and five read-only tools
+give the rest on demand:
+
+| Tool | What it returns |
+|---|---|
+| `overview` | The same as the instructions, for clients that do not show them |
+| `project_memory` | The topic of the current folder's project (or a named one), whole or some sections |
+| `search` | The entries matching some words, across all topics and their archives, best first |
+| `read_topic` | One topic or its archive, whole or some sections |
+| `sessions` | A cited session (`claude:a1b2c3d4`): summary, topics citing it, transcript; or a list |
+
+The gain over files is mostly `search`: the archive and other projects' knowledge are reachable
+without the agent knowing which file to open. Topic files are also MCP resources
+(`dreamer://<dream>/topics/<topic>.md`). The server reads the dream folder on every call, so a new
+version is seen at once; it needs no config, state or LLM, so it also serves a clone. Claude Code
+gets the server through `claude mcp add --scope user` (so `claude` must be on the PATH; otherwise
+dreamer prints the command), Codex as `[mcp_servers.dreamer-<dream>]` in its `config.toml`. The
+`SessionStart` hook stays. Running `dreamer link work` without `--mcp` goes back to the import and
+takes the server out again.
+
 For other machines, set `dreams.<name>.remote`: every version is pushed there with the dream's
 folder as the repository root, one commit and tag per version. Clone it, pull regularly, and run
 `dreamer link <folder>` once.

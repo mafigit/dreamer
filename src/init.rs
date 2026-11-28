@@ -481,7 +481,7 @@ pub fn run(cfg: &Config, config_path: &Path, yes: bool, input: &mut dyn BufRead,
             .collect::<Vec<_>>()
             .join(", ");
         if io.confirm(&format!("  Add a note to {files} so these agents read the dream \"{dream}\"?"), true)? {
-            for line in link::apply(dream, &cfg.dreams_dir().join(dream), &targets, false)? {
+            for line in link::apply(dream, &cfg.dreams_dir().join(dream), &targets, false, None)? {
                 io.say(&format!("    {line}"));
             }
         }
