@@ -7,6 +7,8 @@
   that tag and version agree, creates the GitHub Release and attaches static binaries (Linux musl
   and macOS, x86_64 and arm64). Afterwards update `Formula/dreamer.rb` (`url` and `sha256` of the
   tag's source archive) and the tag in the README's `cargo install` line.
+  A tag pushed again (moved with `--force`) keeps its release and gets its archives rebuilt and
+  replaced; the source archive changes too, so update the Formula's `sha256` again.
 - **Config:** optional, `~/.config/dreamer/config.toml` (or `--config`, `$DREAMER_CONFIG`). All
   keys: `config.example.toml`.
 - **State:** `~/.local/state/dreamer/index.json` (safe to delete; rebuilt from transcripts) and

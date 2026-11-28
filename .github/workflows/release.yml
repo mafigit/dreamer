@@ -26,10 +26,17 @@ jobs:
             echo "Cargo.toml says $version but the tag is $GITHUB_REF_NAME" >&2
             exit 1
           fi
+      # A tag pushed again (moved to a rewritten commit) keeps its release; the builds below then
+      # replace its archives.
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "dreamer $GITHUB_REF_NAME" --generate-notes --verify-tag
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "The release $GITHUB_REF_NAME exists already; its archives will be replaced."
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "dreamer $GITHUB_REF_NAME" --generate-notes --verify-tag
+          fi
 
   build:
     name: build (${{ matrix.target }})
@@ -67,4 +74,4 @@ jobs:
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" "dreamer-$TARGET.tar.gz" "dreamer-$TARGET.tar.gz.sha256"
+        run: gh release upload "$GITHUB_REF_NAME" "dreamer-$TARGET.tar.gz" "dreamer-$TARGET.tar.gz.sha256" --repo "$GITHUB_REPOSITORY" --clobber
